@@ -52,6 +52,7 @@ const schema = defineSchema(
       size: v.string(), // size
       unit: v.string(), // satuan (pcs, lusin, dsb)
       defaultCost: v.optional(v.number()), // HPP default per unit untuk pengisian cepat
+      sellingPrice: v.optional(v.number()), // harga jual per unit (opsional)
       archived: v.optional(v.boolean()),
     })
       .index("code", ["code"])
@@ -81,6 +82,9 @@ const schema = defineSchema(
         v.array(v.object({ batchId: v.id("stockBatches"), quantity: v.number() })),
       ),
       totalHpp: v.optional(v.number()), // total HPP alokasi FIFO (untuk type "out")
+      // Kanal & logistik (opsional, diisi saat barang keluar)
+      platform: v.optional(v.string()), // mis. "Shopee", "WA", "Website"
+      expedition: v.optional(v.string()), // mis. "JNE", "J&T", "Ambil Sendiri"
       reference: v.optional(v.string()), // no. referensi / resi
       note: v.optional(v.string()),
       movedAt: v.number(), // tanggal transaksi (ms)

@@ -4,7 +4,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { formatDateTime, relativeDayLabel, formatRupiahShort } from "@/lib/warehouse";
+import {
+  formatDateTime,
+  relativeDayLabel,
+  formatRupiahShort,
+} from "@/lib/warehouse";
+import { Store, Truck } from "lucide-react";
 import { useQuery } from "convex/react";
 import {
   ArrowDownLeft,
@@ -29,6 +34,8 @@ type Movement = {
   createdByName?: string;
   source?: "manual" | "scan";
   totalHpp?: number;
+  platform?: string;
+  expedition?: string;
   allocations?: Array<{ batchId: string; quantity: number }>;
 };
 
@@ -142,10 +149,22 @@ export default function Riwayat() {
                             .filter(Boolean)
                             .join(" · ")}
                         </p>
-                        <p className="text-xs text-muted-foreground">
+                        <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
                           {formatDateTime(m.movedAt)}
-                          {m.reference && ` · ${m.reference}`}
-                          {m.source === "scan" && " · via scan"}
+                          {m.reference && <span>· {m.reference}</span>}
+                          {m.source === "scan" && <span>· via scan</span>}
+                          {m.platform && (
+                            <span className="inline-flex items-center gap-0.5">
+                              <Store className="size-3" />
+                              {m.platform}
+                            </span>
+                          )}
+                          {m.expedition && (
+                            <span className="inline-flex items-center gap-0.5">
+                              <Truck className="size-3" />
+                              {m.expedition}
+                            </span>
+                          )}
                         </p>
                       </div>
                       <div className="text-right">

@@ -122,6 +122,9 @@ export default function Home() {
               </div>
               <p className="mt-3 text-2xl font-bold leading-none tabular-nums">
                 {todayRange?.outQty ?? 0}
+                <span className="ml-1.5 align-middle text-xs font-semibold text-muted-foreground">
+                  ({todayRange?.outCount ?? 0} txn)
+                </span>
               </p>
               <p className="mt-1 text-xs font-medium text-muted-foreground">
                 Keluar hari ini

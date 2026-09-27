@@ -228,6 +228,7 @@ function AddProductDialog({
   const [size, setSize] = useState("");
   const [unit, setUnit] = useState("pcs");
   const [defaultCost, setDefaultCost] = useState("");
+  const [sellingPrice, setSellingPrice] = useState("");
   const [saving, setSaving] = useState(false);
 
   const upsertProduct = useMutation(api.warehouse.upsertProduct);
@@ -243,6 +244,7 @@ function AddProductDialog({
         size,
         unit,
         defaultCost: defaultCost ? Number(defaultCost) : undefined,
+        sellingPrice: sellingPrice ? Number(sellingPrice) : undefined,
       });
       toast.success("Produk tersimpan. Lanjutkan dengan barang masuk.");
       onClose();
@@ -321,21 +323,36 @@ function AddProductDialog({
               />
             </div>
           </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="p-cost">HPP default (Rp / unit)</Label>
-            <Input
-              id="p-cost"
-              type="number"
-              inputMode="numeric"
-              min={0}
-              value={defaultCost}
-              onChange={(e) => setDefaultCost(e.target.value)}
-              placeholder="mis. 85000"
-            />
-            <p className="text-xs text-muted-foreground">
-              Nilai awal saat barang masuk — tetap bisa diubah per batch.
-            </p>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-1.5">
+              <Label htmlFor="p-cost">HPP default (Rp/unit)</Label>
+              <Input
+                id="p-cost"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                value={defaultCost}
+                onChange={(e) => setDefaultCost(e.target.value)}
+                placeholder="mis. 85000"
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="p-price">Harga jual (Rp/unit)</Label>
+              <Input
+                id="p-price"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                value={sellingPrice}
+                onChange={(e) => setSellingPrice(e.target.value)}
+                placeholder="mis. 129000"
+              />
+            </div>
           </div>
+          <p className="text-xs text-muted-foreground">
+            HPP default dipakai saat barang masuk (tetap bisa diubah per
+            batch); harga jual untuk perhitungan margin.
+          </p>
           <DialogFooter className="mt-2">
             <Button type="button" variant="ghost" onClick={onClose}>
               Batal

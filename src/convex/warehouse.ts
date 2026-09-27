@@ -227,11 +227,186 @@ export const todayRange = query({
 
     let inQty = 0;
     let outQty = 0;
+    let outCount = 0;
     for (const m of rows) {
       if (m.type === "in") inQty += m.quantity;
-      else outQty += m.quantity;
+      else {
+        outQty += m.quantity;
+        outCount += 1;
+      }
     }
-    return { inQty, outQty };
+    return { inQty, outQty, outCount };
+  },
+});
+
+/* ---------------------------- Analitik ---------------------------- */
+
+const ANALYTICS_LIMIT = 1000;
+
+function wibDayStart(offsetDays: number): number {
+  const key = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(Date.now() - offsetDays * 86_400_000);
+  return new Date(`${key}T00:00:00+07:00`).getTime();
+}
+
+/** Bundel KPI gudang untuk halaman Analitik. */
+export const getAnalytics = query({
+  args: { days: v.optional(v.number()) },
+  handler: async (ctx, { days }) => {
+    const periodDays = days ?? 7;
+    const periodStart = wibDayStart(periodDays - 1);
+    const prevStart = wibDayStart(periodDays * 2 - 1);
+    const now = Date.now();
+
+    const allMovements = await ctx.db
+      .query("movements")
+      .withIndex("by_date", (q) => q.gte("movedAt", prevStart).lt("movedAt", now + 60_000))
+      .collect();
+    const products = await ctx.db.query("products").collect();
+    const productMap = new Map(products.map((p) => [p._id, p]));
+    const batches = await ctx.db.query("stockBatches")
+      .withIndex("by_product", (q) => q.gte("productId", "" as never))
+      .collect();
+
+    const active = products.filter((p) => !p.archived);
+
+    /* ---------- 1. Kesehatan Stok ---------- */
+    const stockHealth = active.map((p) => {
+      const pb = batches
+        .filter((b) => b.productId === p._id && b.quantity > 0)
+      const stock = pb.reduce((s, b) => s + b.quantity, 0);
+      const stockValue = pb.reduce(
+        (s, b) => s + b.quantity * (b.unitCost ?? 0),
+        0,
+      );
+      const oldest = pb[0]; // by_product index sudah urut receivedAt
+      const lastOut = allMovements
+        .filter((m) => m.productId === p._id && m.type === "out")
+        .sort((a, b) => b.movedAt - a.movedAt)[0];
+      const lastOutAt = lastOut?.movedAt;
+      const dailyRate =
+        lastOutAt && lastOutAt >= periodStart
+          ? allMovements
+              .filter((m) => m.productId === p._id && m.type === "out" && m.movedAt >= periodStart)
+              .reduce((s, m) => s + m.quantity, 0) / periodDays
+          : 0;
+      const daysLeft = dailyRate > 0 ? stock / dailyRate : null;
+      return {
+        productId: p._id,
+        name: [p.name, p.color, p.size].filter((x) => x && x !== "-").join(" · "),
+        code: p.code,
+        unit: p.unit,
+        stock,
+        stockValue,
+        sellingPrice: p.sellingPrice,
+        oldestBatchAt: oldest?.receivedAt,
+        agingDays:
+          oldest && now - oldest.receivedAt >= 0
+            ? Math.floor((now - oldest.receivedAt) / 86_400_000)
+            : 0,
+        lastOutAt,
+        slowMovingDays:
+          lastOutAt === undefined
+            ? null
+            : Math.floor((now - lastOutAt) > 0 ? (now - lastOutAt) / 86_400_000 : 0),
+        dailyRate,
+        daysLeft: daysLeft === null ? null : Math.max(0, Math.round(daysLeft)),
+      }; 
+    });
+    const totalValue = stockHealth.reduce((s, x) => s + x.stockValue, 0);
+    const lowStock = stockHealth.filter((x) => x.stock > 0 && x.stock < 5);
+    const outOfStock = stockHealth.filter((x) => x.stock === 0);
+
+    /* ---------- 2. Aktivitas Barang Keluar ---------- */
+    const period = allMovements.filter((m) => m.movedAt >= periodStart && m.type === "out");
+    const prevPeriod = allMovements.filter(
+      (m) => m.movedAt >= prevStart && m.movedAt < periodStart && m.type === "out",
+    );
+    const sumQty = (arr: typeof period) => arr.reduce((s, m) => s + m.quantity, 0);
+    const outQty = sumQty(period);
+    const prevOutQty = sumQty(prevPeriod);
+    const platformMap = new Map<string, { qty: number; txns: number }>();
+    const expeditionMap = new Map<string, { qty: number; txns: number }>();
+    for (const m of period) {
+      const plat = m.platform ?? "(tidak diisi)";
+      const exp = m.expedition ?? "(tidak diisi)";
+      const pe = platformMap.get(plat) ?? { qty: 0, txns: 0 };
+      pe.qty += m.quantity;
+      pe.txns += 1;
+      platformMap.set(plat, pe);
+      const ee = expeditionMap.get(exp) ?? { qty: 0, txns: 0 };
+      ee.qty += m.quantity;
+      ee.txns += 1;
+      expeditionMap.set(exp, ee);
+    }
+    const avgQtyPerTxn = period.length > 0 ? outQty / period.length : 0;
+    const outHpp = period.reduce((s, m) => s + (m.totalHpp ?? 0), 0);
+
+    /* ---------- 3. Operasional ---------- */
+    const staffMap = new Map<string, { scans: number; qty: number }>();
+    const hourMap = new Map<number, number>();
+    for (const m of period) {
+      const who = m.createdByName ?? "Tidak diketahui";
+      const se = staffMap.get(who) ?? { scans: 0, qty: 0 };
+      se.scans += 1;
+      se.qty += m.quantity;
+      staffMap.set(who, se);
+      const hour = new Date(m.movedAt).toLocaleString("en-US", {
+        timeZone: "Asia/Jakarta",
+        hour: "numeric",
+        hour12: false,
+  });
+      const h = parseInt(hour, 10);
+      hourMap.set(h, (hourMap.get(h) ?? 0) + 1);
+    }
+    const staffBreakdown = Array.from(staffMap.entries())
+      .map(([name, v]) => ({ name, ...v }))
+      .sort((a, b) => b.scans - a.scans);
+    const peakHours = Array.from(hourMap.entries())
+      .map(([hour, count]) => ({ hour, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 3);
+
+    /* ---------- 5. Tren harian & perbandingan periode ---------- */
+    const daily: Array<{ day: string; outQty: number; txns: number }> = [];
+    for (let i = periodDays - 1; i >= 0; i--) {
+      const s = wibDayStart(i);
+      const e = s + 86_400_000;
+      const dayRows = allMovements.filter(
+        (m) => m.type === "out" && m.movedAt >= s && m.movedAt < e,
+      );
+      daily.push({
+        day: new Intl.DateTimeFormat("id-ID", {
+          timeZone: "Asia/Jakarta",
+          day: "numeric",
+          month: "short",
+        }).format(s),
+        outQty: dayRows.reduce((acc, m) => acc + m.quantity, 0),
+        txns: dayRows.length,
+      });
+    }
+
+    return {
+      periodDays,
+      stockHealth,
+      totalValue,
+      lowStock,
+      outOfStock,
+      outQty,
+      outCount: period.length,
+      prevOutQty,
+      avgQtyPerTxn,
+      outHpp,
+      platforms: Array.from(platformMap.entries()).map(([k, v]) => ({ name: k, ...v })),
+      expeditions: Array.from(expeditionMap.entries()).map(([k, v]) => ({ name: k, ...v })),
+      staffBreakdown,
+      peakHours,
+      daily,
+    };
   },
 });
 
@@ -296,8 +471,13 @@ export const stockOut = mutation({
     reference: v.optional(v.string()),
     note: v.optional(v.string()),
     source: v.optional(v.union(v.literal("manual"), v.literal("scan"))),
+    platform: v.optional(v.string()), // mis. "Shopee", "WA", "Website"
+    expedition: v.optional(v.string()), // mis. "JNE", "J&T", "Ambil Sendiri"
   },
-  handler: async (ctx, { productId, quantity, movedAt, reference, note, source }) => {
+  handler: async (
+    ctx,
+    { productId, quantity, movedAt, reference, note, source, platform, expedition },
+  ) => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
     if (!Number.isFinite(quantity) || quantity <= 0) {
@@ -330,6 +510,8 @@ export const stockOut = mutation({
       createdBy: userId,
       createdByName: user?.name ?? user?.email ?? undefined,
       source: source ?? "manual",
+      platform: platform?.trim() || undefined,
+      expedition: expedition?.trim() || undefined,
     });
 
     return { movementId, allocations, totalHpp, avgHppOut: totalHpp / quantity };
@@ -346,8 +528,9 @@ export const upsertProduct = mutation({
     size: v.string(),
     unit: v.string(),
     defaultCost: v.optional(v.number()),
+    sellingPrice: v.optional(v.number()),
   },
-  handler: async (ctx, { id, code, name, color, size, unit, defaultCost }) => {
+  handler: async (ctx, { id, code, name, color, size, unit, defaultCost, sellingPrice }) => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
 
@@ -373,6 +556,7 @@ export const upsertProduct = mutation({
         size: size.trim() || "-",
         unit: unit.trim() || "pcs",
         defaultCost: defaultCost ?? undefined,
+        sellingPrice: sellingPrice ?? undefined,
       });
       return { id };
     }
@@ -388,6 +572,7 @@ export const upsertProduct = mutation({
       size: size.trim() || "-",
       unit: unit.trim() || "pcs",
       defaultCost: defaultCost ?? undefined,
+      sellingPrice: sellingPrice ?? undefined,
     });
     return { id: newId };
   },

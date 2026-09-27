@@ -85,6 +85,12 @@ export default function Detail() {
 
   const p = data.product;
   const openBatches = data.batches.filter((b) => b.quantity > 0);
+  const marginPerUnit =
+    p.sellingPrice && data.avgHpp > 0 ? p.sellingPrice - data.avgHpp : null;
+  const marginPct =
+    marginPerUnit !== null && p.sellingPrice
+      ? (marginPerUnit / p.sellingPrice) * 100
+      : null;
 
   return (
     <div className="flex flex-col gap-5">
@@ -120,6 +126,48 @@ export default function Detail() {
           </Button>
         </div>
       </div>
+
+      {/* Harga jual & margin */}
+      <Card className="rounded-2xl border-border/70 bg-muted/40 card-soft">
+        <CardContent className="flex flex-wrap items-center gap-x-8 gap-y-3 p-4">
+          <div>
+            <p className="text-xs font-medium text-muted-foreground">Harga jual</p>
+            <p className="text-lg font-bold tabular-nums">
+              {p.sellingPrice ? formatRupiah(p.sellingPrice) : "Belum diisi"}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs font-medium text-muted-foreground">
+              HPP rata-rata (FIFO)
+            </p>
+            <p className="text-lg font-bold tabular-nums">
+              {data.avgHpp > 0 ? formatRupiah(Math.round(data.avgHpp)) : "—"}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs font-medium text-muted-foreground">
+              Margin per unit
+            </p>
+            <p
+              className={
+                "text-lg font-bold tabular-nums " +
+                (marginPerUnit !== null && marginPerUnit < 0
+                  ? "text-destructive"
+                  : "text-emerald-600 dark:text-emerald-400")
+              }
+            >
+              {marginPerUnit !== null
+                ? `${formatRupiah(Math.round(marginPerUnit))}${
+                    marginPct !== null ? ` (${marginPct.toFixed(0)}%)` : ""
+                  }`
+                : "—"}
+            </p>
+          </div>
+          {marginPerUnit !== null && marginPerUnit < 0 && (
+            <Badge variant="destructive">Harga jual di bawah HPP</Badge>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Stats */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -359,6 +407,7 @@ function ProductEditDialog({
     size: string;
     unit: string;
     defaultCost?: number;
+    sellingPrice?: number;
   };
   onClose: () => void;
 }) {
@@ -369,6 +418,9 @@ function ProductEditDialog({
   const [unit, setUnit] = useState(product.unit);
   const [defaultCost, setDefaultCost] = useState(
     product.defaultCost ? String(product.defaultCost) : "",
+  );
+  const [sellingPrice, setSellingPrice] = useState(
+    product.sellingPrice ? String(product.sellingPrice) : "",
   );
   const [saving, setSaving] = useState(false);
 
@@ -386,6 +438,7 @@ function ProductEditDialog({
         size,
         unit,
         defaultCost: defaultCost ? Number(defaultCost) : undefined,
+        sellingPrice: sellingPrice ? Number(sellingPrice) : undefined,
       });
       toast.success("Perubahan tersimpan.");
       onClose();
@@ -452,22 +505,36 @@ function ProductEditDialog({
               />
             </div>
           </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="e-cost">HPP default (Rp / unit)</Label>
-            <Input
-              id="e-cost"
-              type="number"
-              inputMode="numeric"
-              min={0}
-              value={defaultCost}
-              onChange={(e) => setDefaultCost(e.target.value)}
-              placeholder="mis. 85000"
-            />
-            <p className="text-xs text-muted-foreground">
-              Terisi otomatis saat input barang masuk berikutnya — tetap bisa
-              diubah per batch.
-            </p>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-1.5">
+              <Label htmlFor="e-cost">HPP default (Rp/unit)</Label>
+              <Input
+                id="e-cost"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                value={defaultCost}
+                onChange={(e) => setDefaultCost(e.target.value)}
+                placeholder="mis. 85000"
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="e-price">Harga jual (Rp/unit)</Label>
+              <Input
+                id="e-price"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                value={sellingPrice}
+                onChange={(e) => setSellingPrice(e.target.value)}
+                placeholder="mis. 129000"
+              />
+            </div>
           </div>
+          <p className="text-xs text-muted-foreground">
+            HPP default terisi otomatis saat barang masuk berikutnya (tetap bisa
+            diubah per batch); harga jual dipakai untuk menghitung margin.
+          </p>
           <DialogFooter className="mt-2">
             <Button type="button" variant="ghost" onClick={onClose}>
               Batal
@@ -616,9 +683,14 @@ function StockOutDialog({
 }) {
   const [qty, setQty] = useState("1");
   const [reference, setReference] = useState("");
+  const [platform, setPlatform] = useState("");
+  const [expedition, setExpedition] = useState("");
   const [saving, setSaving] = useState(false);
 
   const stockOut = useMutation(api.warehouse.stockOut);
+
+  const PLATFORMS = ["Shopee", "TikTok Shop", "Tokopedia", "Website", "WA", "Offline"];
+  const EXPEDITIONS = ["JNE", "J&T", "SiCepat", "AnterAja", "Instant", "Ambil Sendiri"];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -638,6 +710,8 @@ function StockOutDialog({
         quantity: n,
         reference: reference || undefined,
         source: "manual",
+        platform: platform || undefined,
+        expedition: expedition || undefined,
       });
       toast.success(
         `${n} ${unit} keluar · HPP FIFO ${formatRupiah(res.totalHpp)}`,
@@ -683,6 +757,46 @@ function StockOutDialog({
                 onChange={(e) => setReference(e.target.value)}
                 placeholder="mis. RC-2026-00123"
               />
+            </div>
+          </div>
+          <div className="grid gap-1.5">
+            <Label>Kanal penjualan (opsional)</Label>
+            <div className="flex flex-wrap gap-1.5">
+              {PLATFORMS.map((pl) => (
+                <button
+                  key={pl}
+                  type="button"
+                  onClick={() => setPlatform((v) => (v === pl ? "" : pl))}
+                  className={
+                    "rounded-full border px-3 py-1 text-xs font-medium transition-colors " +
+                    (platform === pl
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-card text-muted-foreground hover:text-foreground")
+                  }
+                >
+                  {pl}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="grid gap-1.5">
+            <Label>Ekspedisi (opsional)</Label>
+            <div className="flex flex-wrap gap-1.5">
+              {EXPEDITIONS.map((ex) => (
+                <button
+                  key={ex}
+                  type="button"
+                  onClick={() => setExpedition((v) => (v === ex ? "" : ex))}
+                  className={
+                    "rounded-full border px-3 py-1 text-xs font-medium transition-colors " +
+                    (expedition === ex
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-card text-muted-foreground hover:text-foreground")
+                  }
+                >
+                  {ex}
+                </button>
+              ))}
             </div>
           </div>
           <DialogFooter className="mt-2">

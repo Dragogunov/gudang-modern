@@ -27,11 +27,14 @@ export default function Scan() {
   const [manualCode, setManualCode] = useState("");
   const [scannedCode, setScannedCode] = useState<string | null>(null);
   const [qty, setQty] = useState("1");
+  const [platform, setPlatform] = useState("");
+  const [expedition, setExpedition] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [lastOut, setLastOut] = useState<{
     label: string;
     qty: number;
     unit: string;
+    hpp: number;
   } | null>(null);
 
   const scannerRef = useRef<Html5Qrcode | null>(null);
@@ -118,7 +121,12 @@ export default function Scan() {
   const closeResult = () => {
     setScannedCode(null);
     setQty("1");
+    setPlatform("");
+    setExpedition("");
   };
+
+  const PLATFORMS = ["Shopee", "TikTok Shop", "Tokopedia", "Website", "WA", "Offline"];
+  const EXPEDITIONS = ["JNE", "J&T", "SiCepat", "AnterAja", "Instant", "Ambil Sendiri"];
 
   const handleConfirm = async () => {
     if (!product) return;
@@ -133,10 +141,12 @@ export default function Scan() {
     }
     setConfirming(true);
     try {
-      await stockOut({
+      const res = await stockOut({
         productId: product._id,
         quantity: n,
         source: "scan",
+        platform: platform || undefined,
+        expedition: expedition || undefined,
       });
       setLastOut({
         label: productLabel({
@@ -146,9 +156,12 @@ export default function Scan() {
         }),
         qty: n,
         unit: product.unit,
+        hpp: res.totalHpp,
       });
       closeResult();
-      toast.success(`${n} ${product.unit} dicatat keluar (FIFO otomatis)`);
+      toast.success(
+        `${n} ${product.unit} dicatat keluar (FIFO) · HPP ${formatRupiah(res.totalHpp)}`,
+      );
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : "Gagal menyimpan transaksi.",
@@ -235,7 +248,8 @@ export default function Scan() {
                 {lastOut.qty} {lastOut.unit} · {lastOut.label}
               </p>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Terinput ke rekap hari ini · batch tertua dipakai dulu (FIFO)
+                Terinput ke rekap hari ini · HPP FIFO{" "}
+                {formatRupiah(lastOut.hpp)} · batch tertua dipakai dulu
               </p>
               <Button
                 size="sm"
@@ -340,6 +354,50 @@ export default function Scan() {
                     : ""}
                   .
                 </p>
+              </div>
+            </div>
+
+            {/* Kanal & ekspedisi (opsional) */}
+            <div className="mt-4 flex flex-col gap-2">
+              <span className="text-sm font-medium">Kanal penjualan (opsional)</span>
+              <div className="flex flex-wrap gap-1.5">
+                {PLATFORMS.map((pl) => (
+                  <button
+                    key={pl}
+                    type="button"
+                    onClick={() =>
+                      setPlatform((v) => (v === pl ? "" : pl))
+                    }
+                    className={
+                      "rounded-full border px-3 py-1 text-xs font-medium transition-colors " +
+                      (platform === pl
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-card text-muted-foreground hover:text-foreground")
+                    }
+                  >
+                    {pl}
+                  </button>
+                ))}
+              </div>
+              <span className="mt-1 text-sm font-medium">Ekspedisi (opsional)</span>
+              <div className="flex flex-wrap gap-1.5">
+                {EXPEDITIONS.map((ex) => (
+                  <button
+                    key={ex}
+                    type="button"
+                    onClick={() =>
+                      setExpedition((v) => (v === ex ? "" : ex))
+                    }
+                    className={
+                      "rounded-full border px-3 py-1 text-xs font-medium transition-colors " +
+                      (expedition === ex
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-card text-muted-foreground hover:text-foreground")
+                    }
+                  >
+                    {ex}
+                  </button>
+                ))}
               </div>
             </div>
 

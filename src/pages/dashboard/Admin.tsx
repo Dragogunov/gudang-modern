@@ -401,7 +401,7 @@ function ProductFormDialog({
   onClose,
 }: {
   open: boolean;
-  existing?: ProductRow & { defaultCost?: number };
+  existing?: ProductRow & { defaultCost?: number; sellingPrice?: number };
   onClose: () => void;
 }) {
   const [code, setCode] = useState(existing?.code ?? "");
@@ -411,6 +411,9 @@ function ProductFormDialog({
   const [unit, setUnit] = useState(existing?.unit ?? "pcs");
   const [defaultCost, setDefaultCost] = useState(
     existing?.defaultCost ? String(existing.defaultCost) : "",
+  );
+  const [sellingPrice, setSellingPrice] = useState(
+    existing?.sellingPrice ? String(existing.sellingPrice) : "",
   );
   const [saving, setSaving] = useState(false);
 
@@ -428,6 +431,7 @@ function ProductFormDialog({
         size,
         unit,
         defaultCost: defaultCost ? Number(defaultCost) : undefined,
+        sellingPrice: sellingPrice ? Number(sellingPrice) : undefined,
       });
       toast.success(
         existing ? "Perubahan produk tersimpan." : "Produk baru tersimpan.",
@@ -503,22 +507,36 @@ function ProductFormDialog({
               />
             </div>
           </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="a-cost">HPP default (Rp / unit)</Label>
-            <Input
-              id="a-cost"
-              type="number"
-              inputMode="numeric"
-              min={0}
-              value={defaultCost}
-              onChange={(e) => setDefaultCost(e.target.value)}
-              placeholder="mis. 85000"
-            />
-            <p className="text-xs text-muted-foreground">
-              Dipakai sebagai nilai awal saat input barang masuk — tetap bisa
-              diubah per batch.
-            </p>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-1.5">
+              <Label htmlFor="a-cost">HPP default (Rp/unit)</Label>
+              <Input
+                id="a-cost"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                value={defaultCost}
+                onChange={(e) => setDefaultCost(e.target.value)}
+                placeholder="mis. 85000"
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="a-price">Harga jual (Rp/unit)</Label>
+              <Input
+                id="a-price"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                value={sellingPrice}
+                onChange={(e) => setSellingPrice(e.target.value)}
+                placeholder="mis. 129000"
+              />
+            </div>
           </div>
+          <p className="text-xs text-muted-foreground">
+            HPP default dipakai saat barang masuk (tetap bisa diubah per
+            batch); harga jual untuk perhitungan margin.
+          </p>
           <DialogFooter className="mt-2">
             <Button type="button" variant="ghost" onClick={onClose}>
               Batal

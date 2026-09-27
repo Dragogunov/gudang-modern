@@ -4,16 +4,26 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { formatDate, formatRupiahShort, lastNDaysRange } from "@/lib/warehouse";
+import {
+  formatDate,
+  formatRupiah,
+  formatRupiahShort,
+  lastNDaysRange,
+} from "@/lib/warehouse";
 import { useQuery } from "convex/react";
 import {
+  AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
+  Boxes,
   Coins,
   Crown,
   FileBarChart2,
   Layers,
   Lock,
+  Store,
+  Truck,
+  Users,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
@@ -30,7 +40,8 @@ type Movement = {
   productColor: string;
   productSize: string;
   unit: string;
-  source?: "manual" | "scan";
+  platform?: string;
+  expedition?: string;
   totalHpp?: number;
 };
 
@@ -44,6 +55,7 @@ export default function Laporan() {
   const { user, isLoading } = useAuth();
   const isSupervisor = user?.warehouseRole === "supervisor";
   const [rangeKey, setRangeKey] = useState<string>("7");
+  const [tab, setTab] = useState<"laporan" | "analitik">("laporan");
 
   const range = useMemo(() => {
     const days = RANGES.find((r) => r.key === rangeKey)?.days ?? 7;
@@ -52,7 +64,9 @@ export default function Laporan() {
 
   const movements = useQuery(
     api.warehouse.listMovements,
-    isSupervisor ? { startDate: range.start, endDate: range.end, limit: 500 } : "skip",
+    isSupervisor
+      ? { startDate: range.start, endDate: range.end, limit: 500 }
+      : "skip",
   );
   const products = useQuery(
     api.warehouse.listProducts,
@@ -69,6 +83,7 @@ export default function Laporan() {
     const outHpp = (movements ?? [])
       .filter((m) => m.type === "out")
       .reduce((s, m) => s + (m.totalHpp ?? 0), 0);
+    const outCount = (movements ?? []).filter((m) => m.type === "out").length;
     const perProduct = new Map<
       string,
       { name: string; inQty: number; outQty: number; unit: string }
@@ -92,7 +107,7 @@ export default function Laporan() {
     const topOut = Array.from(perProduct.entries())
       .sort((a, b) => b[1].outQty - a[1].outQty)
       .slice(0, 8);
-    return { inQty, outQty, outHpp, perProduct, topOut };
+    return { inQty, outQty, outHpp, outCount, perProduct, topOut };
   }, [movements]);
 
   if (isLoading) {
@@ -122,8 +137,8 @@ export default function Laporan() {
                 Khusus atasan (supervisor)
               </p>
               <p className="mt-1 max-w-sm text-sm text-muted-foreground">
-                Laporan rekap stok hanya untuk atasan. Buka menu profil di
-                kanan atas, lalu pilih “Atasan (Laporan)”.
+                Laporan dan analitik hanya untuk atasan. Buka menu profil di
+                kanan atas untuk mengganti peran.
               </p>
             </div>
             <Link to="/dashboard">
@@ -139,7 +154,7 @@ export default function Laporan() {
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight sm:text-3xl">
             Laporan
@@ -149,11 +164,24 @@ export default function Laporan() {
             </Badge>
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Rekap barang masuk &amp; keluar periode terpilih.
+            Rekap aktivitas gudang dan KPI operasional.
           </p>
         </div>
+        <Tabs value={tab} onValueChange={(v) => setTab(v as "laporan" | "analitik")}>
+          <TabsList className="h-10">
+            <TabsTrigger value="laporan" className="gap-1.5">
+              <FileBarChart2 className="size-4" />
+              Laporan
+            </TabsTrigger>
+            <TabsTrigger value="analitik" className="gap-1.5">
+              <Layers className="size-4" />
+              Analitik
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
       </div>
 
+      {/* Range filter */}
       <Tabs value={rangeKey} onValueChange={setRangeKey}>
         <TabsList className="h-10 w-full sm:w-auto">
           {RANGES.map((r) => (
@@ -168,199 +196,595 @@ export default function Laporan() {
         </TabsList>
       </Tabs>
 
-      {movements === undefined || products === undefined ? (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          {Array.from({ length: 3 }).map((_, i) => (
-            <Skeleton key={i} className="h-28 rounded-2xl" />
-          ))}
-        </div>
-      ) : (
-        <>
-          {/* Summary cards */}
+      {tab === "laporan" ? (
+        /* ------------------- TAB LAPORAN ------------------- */
+        movements === undefined || products === undefined ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Card className="rounded-2xl border-border/70 card-soft">
-              <CardContent className="p-4">
-                <div className="flex size-9 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-                  <ArrowDownLeft className="size-5" />
-                </div>
-                <p className="mt-3 text-2xl font-bold leading-none tabular-nums">
-                  {summary.inQty}
-                </p>
-                <p className="mt-1 text-xs font-medium text-muted-foreground">
-                  Total masuk
-                </p>
-              </CardContent>
-            </Card>
-            <Card className="rounded-2xl border-border/70 card-soft">
-              <CardContent className="p-4">
-                <div className="flex size-9 items-center justify-center rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400">
-                  <ArrowUpRight className="size-5" />
-                </div>
-                <p className="mt-3 text-2xl font-bold leading-none tabular-nums">
-                  {summary.outQty}
-                </p>
-                <p className="mt-1 text-xs font-medium text-muted-foreground">
-                  Total keluar
-                </p>
-              </CardContent>
-            </Card>
-            <Card className="rounded-2xl border-border/70 card-soft">
-              <CardContent className="p-4">
-                <div className="flex size-9 items-center justify-center rounded-lg bg-accent text-accent-foreground">
-                  <Coins className="size-5" />
-                </div>
-                <p className="mt-3 text-2xl font-bold leading-none tabular-nums">
-                  {formatRupiahShort(summary.outHpp)}
-                </p>
-                <p className="mt-1 text-xs font-medium text-muted-foreground">
-                  HPP barang keluar
-                </p>
-              </CardContent>
-            </Card>
-            <Card className="rounded-2xl border-border/70 card-soft">
-              <CardContent className="p-4">
-                <div className="flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                  <Layers className="size-5" />
-                </div>
-                <p className="mt-3 text-2xl font-bold leading-none tabular-nums">
-                  {products.reduce((s, p) => s + p.stock, 0)}
-                </p>
-                <p className="mt-1 text-xs font-medium text-muted-foreground">
-                  Stok sekarang
-                </p>
-              </CardContent>
-            </Card>
+            {Array.from({ length: 4 }).map((_, i) => (
+              <Skeleton key={i} className="h-28 rounded-2xl" />
+            ))}
           </div>
-
-          {/* Top out per product */}
-          <div>
-            <h2 className="mb-2 text-base font-semibold tracking-tight">
-              Produk paling sering keluar
-            </h2>
-            {summary.topOut.length === 0 ? (
-              <Card className="rounded-2xl border-dashed border-border/70 card-soft">
-                <CardContent className="flex flex-col items-center gap-2 p-8 text-center">
-                  <FileBarChart2 className="size-6 text-muted-foreground" />
-                  <p className="text-sm text-muted-foreground">
-                    Belum ada barang keluar pada periode ini.
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <Card className="rounded-2xl border-border/70 card-soft">
+                <CardContent className="p-4">
+                  <div className="flex size-9 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                    <ArrowDownLeft className="size-5" />
+                  </div>
+                  <p className="mt-3 text-2xl font-bold leading-none tabular-nums">
+                    {summary.inQty}
+                  </p>
+                  <p className="mt-1 text-xs font-medium text-muted-foreground">
+                    Total masuk
                   </p>
                 </CardContent>
               </Card>
-            ) : (
               <Card className="rounded-2xl border-border/70 card-soft">
-                <CardContent className="p-0">
-                  {summary.topOut.map(([id, e], i) => {
-                    const max = summary.topOut[0][1].outQty || 1;
-                    return (
-                      <div
-                        key={id}
-                        className="px-4 py-3 not-last:border-b not-last:border-border/60"
-                      >
-                        <div className="flex items-center justify-between gap-3 text-sm">
-                          <span className="min-w-0 truncate font-medium">
-                            {i + 1}. {e.name}
-                          </span>
-                          <span className="shrink-0 font-bold tabular-nums">
-                            {e.outQty} {e.unit}
-                          </span>
-                        </div>
-                        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
-                          <div
-                            className="h-full rounded-full bg-primary/70"
-                            style={{ width: `${(e.outQty / max) * 100}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
+                <CardContent className="p-4">
+                  <div className="flex size-9 items-center justify-center rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400">
+                    <ArrowUpRight className="size-5" />
+                  </div>
+                  <p className="mt-3 text-2xl font-bold leading-none tabular-nums">
+                    {summary.outQty}
+                  </p>
+                  <p className="mt-1 text-xs font-medium text-muted-foreground">
+                    Total keluar ({summary.outCount} transaksi)
+                  </p>
                 </CardContent>
               </Card>
-            )}
-          </div>
+              <Card className="rounded-2xl border-border/70 card-soft">
+                <CardContent className="p-4">
+                  <div className="flex size-9 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+                    <Coins className="size-5" />
+                  </div>
+                  <p className="mt-3 text-2xl font-bold leading-none tabular-nums">
+                    {formatRupiahShort(summary.outHpp)}
+                  </p>
+                  <p className="mt-1 text-xs font-medium text-muted-foreground">
+                    HPP barang keluar
+                  </p>
+                </CardContent>
+              </Card>
+              <Card className="rounded-2xl border-border/70 card-soft">
+                <CardContent className="p-4">
+                  <div className="flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    <Layers className="size-5" />
+                  </div>
+                  <p className="mt-3 text-2xl font-bold leading-none tabular-nums">
+                    {products.reduce((s, p) => s + p.stock, 0)}
+                  </p>
+                  <p className="mt-1 text-xs font-medium text-muted-foreground">
+                    Stok sekarang
+                  </p>
+                </CardContent>
+              </Card>
+            </div>
 
-          {/* In vs out per product table (desktop) */}
-          <div className="hidden sm:block">
-            <h2 className="mb-2 text-base font-semibold tracking-tight">
-              Rincian per produk
-            </h2>
-            <Card className="rounded-2xl border-border/70 card-soft">
-              <CardContent className="p-0">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-border/60 text-left text-xs uppercase tracking-wide text-muted-foreground">
-                      <th className="px-4 py-2.5 font-semibold">Produk</th>
-                      <th className="px-4 py-2.5 text-right font-semibold">
-                        Masuk
-                      </th>
-                      <th className="px-4 py-2.5 text-right font-semibold">
-                        Keluar
-                      </th>
-                      <th className="px-4 py-2.5 text-right font-semibold">
-                        Stok kini
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/50">
-                    {Array.from(summary.perProduct.entries()).map(
-                      ([id, e]) => {
-                        const stock =
-                          products.find((p) => p._id === id)?.stock ?? 0;
-                        return (
-                          <tr key={id}>
-                            <td className="px-4 py-2.5 font-medium">
-                              {e.name}
-                            </td>
-                            <td className="px-4 py-2.5 text-right tabular-nums text-emerald-600 dark:text-emerald-400">
-                              +{e.inQty}
-                            </td>
-                            <td className="px-4 py-2.5 text-right tabular-nums text-rose-600 dark:text-rose-400">
-                              −{e.outQty}
-                            </td>
-                            <td className="px-4 py-2.5 text-right font-bold tabular-nums">
-                              {stock}
-                            </td>
-                          </tr>
-                        );
-                      },
-                    )}
-                  </tbody>
-                </table>
-              </CardContent>
-            </Card>
-          </div>
+            <div>
+              <h2 className="mb-2 text-base font-semibold tracking-tight">
+                Produk paling sering keluar
+              </h2>
+              {summary.topOut.length === 0 ? (
+                <Card className="rounded-2xl border-dashed border-border/70 card-soft">
+                  <CardContent className="flex flex-col items-center gap-2 p-8 text-center">
+                    <FileBarChart2 className="size-6 text-muted-foreground" />
+                    <p className="text-sm text-muted-foreground">
+                      Belum ada barang keluar pada periode ini.
+                    </p>
+                  </CardContent>
+                </Card>
+              ) : (
+                <Card className="rounded-2xl border-border/70 card-soft">
+                  <CardContent className="p-0">
+                    {summary.topOut.map(([id, e], i) => {
+                      const max = summary.topOut[0][1].outQty || 1;
+                      return (
+                        <div
+                          key={id}
+                          className="px-4 py-3 not-last:border-b not-last:border-border/60"
+                        >
+                          <div className="flex items-center justify-between gap-3 text-sm">
+                            <span className="min-w-0 truncate font-medium">
+                              {i + 1}. {e.name}
+                            </span>
+                            <span className="shrink-0 font-bold tabular-nums">
+                              {e.outQty} {e.unit}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
+                            <div
+                              className="h-full rounded-full bg-primary/70"
+                              style={{ width: `${(e.outQty / max) * 100}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </CardContent>
+                </Card>
+              )}
+            </div>
 
-          {/* Mobile simplified list */}
-          <div className="sm:hidden">
-            <h2 className="mb-2 text-base font-semibold tracking-tight">
-              Rincian per produk
-            </h2>
-            <Card className="rounded-2xl border-border/70 card-soft">
-              <CardContent className="divide-y divide-border/60 p-0">
-                {Array.from(summary.perProduct.entries()).map(([id, e]) => {
-                  const stock = products.find((p) => p._id === id)?.stock ?? 0;
-                  return (
-                    <div key={id} className="flex items-center gap-3 px-4 py-3">
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium">{e.name}</p>
-                        <p className="text-xs text-muted-foreground">
-                          +{e.inQty} masuk · −{e.outQty} keluar
-                        </p>
-                      </div>
-                      <p className="text-sm font-bold tabular-nums">
-                        {stock} {e.unit}
-                      </p>
-                    </div>
-                  );
-                })}
-              </CardContent>
-            </Card>
-          </div>
-
-          <p className="text-center text-xs text-muted-foreground">
-            Periode: {formatDate(range.start)} — {formatDate(Date.now())} (WIB)
-          </p>
-        </>
+            <p className="text-center text-xs text-muted-foreground">
+              Periode: {formatDate(range.start)} — {formatDate(Date.now())} (WIB)
+            </p>
+          </>
+        )
+      ) : (
+        /* ------------------- TAB ANALITIK ------------------- */
+        <AnalyticsView days={RANGES.find((r) => r.key === rangeKey)?.days ?? 7} />
       )}
     </div>
+  );
+}
+
+/* ============================ Analitik ============================ */
+
+type Analytics = {
+  periodDays: number;
+  stockHealth: Array<{
+    productId: string;
+    name: string;
+    code: string;
+    unit: string;
+    stock: number;
+    stockValue: number;
+    sellingPrice?: number;
+    agingDays: number;
+    slowMovingDays: number | null;
+    dailyRate: number;
+    daysLeft: number | null;
+  }>;
+  totalValue: number;
+  lowStock: Analytics["stockHealth"];
+  outOfStock: Analytics["stockHealth"];
+  outQty: number;
+  outCount: number;
+  prevOutQty: number;
+  avgQtyPerTxn: number;
+  outHpp: number;
+  platforms: Array<{ name: string; qty: number; txns: number }>;
+  expeditions: Array<{ name: string; qty: number; txns: number }>;
+  staffBreakdown: Array<{ name: string; scans: number; qty: number }>;
+  peakHours: Array<{ hour: number; count: number }>;
+  daily: Array<{ day: string; outQty: number; txns: number }>;
+};
+
+function AnalyticsView({ days }: { days: number }) {
+  const analytics = useQuery(api.warehouse.getAnalytics, { days });
+
+  if (analytics === undefined) {
+    return (
+      <div className="flex flex-col gap-3">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <Skeleton key={i} className="h-32 rounded-2xl" />
+        ))}
+      </div>
+    );
+  }
+
+  const a = analytics as Analytics;
+  const delta =
+    a.prevOutQty > 0
+      ? ((a.outQty - a.prevOutQty) / a.prevOutQty) * 100
+      : a.outQty > 0
+        ? 100
+        : 0;
+  const maxDaily = Math.max(...a.daily.map((d) => d.outQty), 1);
+  const totalPlatformQty = a.platforms.reduce((s, p) => s + p.qty, 0) || 1;
+  const totalExpeditionQty =
+    a.expeditions.reduce((s, e) => s + e.qty, 0) || 1;
+  const slowMoving = a.stockHealth
+    .filter((x) => x.slowMovingDays === null || x.slowMovingDays >= 14)
+    .sort((x, y) => (y.slowMovingDays ?? 999) - (x.slowMovingDays ?? 999))
+    .slice(0, 6);
+  const oldestStock = [...a.stockHealth]
+    .filter((x) => x.stock > 0)
+    .sort((x, y) => y.agingDays - x.agingDays)
+    .slice(0, 5);
+  const restockSoon = a.stockHealth
+    .filter((x) => x.daysLeft !== null && x.daysLeft <= 7)
+    .sort((x, y) => (x.daysLeft ?? 999) - (y.daysLeft ?? 999))
+    .slice(0, 6);
+
+  return (
+    <div className="flex flex-col gap-6">
+      {/* ===== 1. Kesehatan Stok ===== */}
+      <section className="flex flex-col gap-3">
+        <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground">
+          Kesehatan Stok
+        </h2>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <MiniStat
+            icon={<Boxes className="size-4.5" />}
+            label="Nilai persediaan"
+            value={formatRupiahShort(a.totalValue)}
+          />
+          <MiniStat
+            icon={<AlertTriangle className="size-4.5" />}
+            label="Stok < 5 unit"
+            value={String(a.lowStock.length)}
+            tone={a.lowStock.length > 0 ? "warn" : "ok"}
+          />
+          <MiniStat
+            icon={<AlertTriangle className="size-4.5" />}
+            label="Stok habis"
+            value={String(a.outOfStock.length)}
+            tone={a.outOfStock.length > 0 ? "warn" : "ok"}
+          />
+          <MiniStat
+            icon={<Layers className="size-4.5" />}
+            label="Batch tertua mengendap"
+            value={
+              oldestStock[0] ? `${oldestStock[0].agingDays} hari` : "—"
+            }
+          />
+        </div>
+
+        {(a.lowStock.length > 0 || a.outOfStock.length > 0) && (
+          <Card className="rounded-2xl border-amber-500/30 bg-amber-500/5 card-soft">
+            <CardContent className="p-4">
+              <p className="text-sm font-semibold text-amber-700 dark:text-amber-400">
+                Perlu restock: {a.lowStock.length} varian menipis ·{" "}
+                {a.outOfStock.length} habis
+              </p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {[...a.outOfStock, ...a.lowStock].slice(0, 8).map((x) => (
+                  <Link key={x.productId} to={`/dashboard/stok/${x.productId}`}>
+                    <Badge
+                      variant="outline"
+                      className="border-amber-500/40 text-amber-700 dark:text-amber-400"
+                    >
+                      {x.name} ({x.stock})
+                    </Badge>
+                  </Link>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Aging & slow moving */}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Card className="rounded-2xl border-border/70 card-soft">
+            <CardContent className="p-4">
+              <p className="text-sm font-semibold">Umur stok tertua (aging)</p>
+              <div className="mt-2 flex flex-col gap-2">
+                {oldestStock.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    Belum ada stok.
+                  </p>
+                ) : (
+                  oldestStock.map((x) => (
+                    <div
+                      key={x.productId}
+                      className="flex items-center justify-between text-sm"
+                    >
+                      <span className="min-w-0 truncate">{x.name}</span>
+                      <span className="ml-2 shrink-0 font-semibold tabular-nums">
+                        {x.agingDays} hari
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </CardContent>
+          </Card>
+          <Card className="rounded-2xl border-border/70 card-soft">
+            <CardContent className="p-4">
+              <p className="text-sm font-semibold">
+                Stok lambat bergerak (≥ 14 hari tanpa keluar)
+              </p>
+              <div className="mt-2 flex flex-col gap-2">
+                {slowMoving.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    Semua produk bergerak normal. 👍
+                  </p>
+                ) : (
+                  slowMoving.map((x) => (
+                    <div
+                      key={x.productId}
+                      className="flex items-center justify-between text-sm"
+                    >
+                      <span className="min-w-0 truncate">{x.name}</span>
+                      <span className="ml-2 shrink-0 font-semibold tabular-nums text-amber-600 dark:text-amber-400">
+                        {x.slowMovingDays === null
+                          ? "Belum pernah"
+                          : `${x.slowMovingDays} hari`}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      </section>
+
+      {/* ===== 2. Aktivitas Barang Keluar ===== */}
+      <section className="flex flex-col gap-3">
+        <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground">
+          Aktivitas Barang Keluar
+        </h2>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <MiniStat
+            icon={<ArrowUpRight className="size-4.5" />}
+            label={`Keluar ${a.periodDays} hari`}
+            value={`${a.outQty} unit`}
+          />
+          <MiniStat
+            icon={<FileBarChart2 className="size-4.5" />}
+            label="Jumlah transaksi"
+            value={String(a.outCount)}
+          />
+          <MiniStat
+            icon={<Coins className="size-4.5" />}
+            label="HPP barang keluar"
+            value={formatRupiahShort(a.outHpp)}
+          />
+          <MiniStat
+            icon={<Boxes className="size-4.5" />}
+            label="Rata-rata / transaksi"
+            value={a.avgQtyPerTxn.toFixed(1)}
+          />
+        </div>
+
+        {/* Perbandingan periode */}
+        <Card className="rounded-2xl border-border/70 card-soft">
+          <CardContent className="flex items-center justify-between p-4">
+            <div>
+              <p className="text-sm font-semibold">Perbandingan periode</p>
+              <p className="text-xs text-muted-foreground">
+                {a.periodDays} hari ini vs {a.periodDays} hari sebelumnya:{" "}
+                {a.outQty} vs {a.prevOutQty} unit
+              </p>
+            </div>
+            <Badge
+              className={
+                delta >= 0
+                  ? "bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-400"
+                  : "bg-rose-500/10 text-rose-700 hover:bg-rose-500/10 dark:text-rose-400"
+              }
+            >
+              {delta >= 0 ? "▲" : "▼"} {Math.abs(delta).toFixed(0)}%
+            </Badge>
+          </CardContent>
+        </Card>
+
+        {/* Platform & ekspedisi */}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <BreakdownCard
+            title="Rekap per platform"
+            icon={<Store className="size-4 text-primary" />}
+            rows={a.platforms.map((p) => ({
+              name: p.name,
+              qty: p.qty,
+              pct: (p.qty / totalPlatformQty) * 100,
+            }))}
+          />
+          <BreakdownCard
+            title="Rekap per ekspedisi"
+            icon={<Truck className="size-4 text-primary" />}
+            rows={a.expeditions.map((e) => ({
+              name: e.name,
+              qty: e.qty,
+              pct: (e.qty / totalExpeditionQty) * 100,
+            }))}
+          />
+        </div>
+      </section>
+
+      {/* ===== 3. Operasional ===== */}
+      <section className="flex flex-col gap-3">
+        <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground">
+          Operasional & Produktivitas
+        </h2>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Card className="rounded-2xl border-border/70 card-soft">
+            <CardContent className="p-4">
+              <p className="flex items-center gap-1.5 text-sm font-semibold">
+                <Users className="size-4 text-primary" />
+                Aktivitas per staff
+              </p>
+              <div className="mt-2 flex flex-col gap-2">
+                {a.staffBreakdown.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    Belum ada transaksi pada periode ini.
+                  </p>
+                ) : (
+                  a.staffBreakdown.slice(0, 6).map((s) => (
+                    <div key={s.name} className="flex items-center justify-between text-sm">
+                      <span className="min-w-0 truncate">{s.name}</span>
+                      <span className="ml-2 shrink-0 text-muted-foreground">
+                        {s.scans} transaksi · {s.qty} unit
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </CardContent>
+          </Card>
+          <Card className="rounded-2xl border-border/70 card-soft">
+            <CardContent className="p-4">
+              <p className="text-sm font-semibold">Jam tersibuk</p>
+              <div className="mt-2 flex flex-col gap-2">
+                {a.peakHours.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    Belum cukup data.
+                  </p>
+                ) : (
+                  a.peakHours.map((h) => (
+                    <div
+                      key={h.hour}
+                      className="flex items-center justify-between text-sm"
+                    >
+                      <span>Pukul {String(h.hour).padStart(2, "0")}.00</span>
+                      <span className="font-semibold tabular-nums">
+                        {h.count} transaksi
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      </section>
+
+      {/* ===== 4. Tren & Forecast ===== */}
+      <section className="flex flex-col gap-3">
+        <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground">
+          Tren & Perbandingan
+        </h2>
+        <Card className="rounded-2xl border-border/70 card-soft">
+          <CardContent className="p-4">
+            <p className="text-sm font-semibold">
+              Tren barang keluar harian ({a.periodDays} hari)
+            </p>
+            <div className="mt-4 flex h-32 items-end gap-1.5">
+              {a.daily.map((d) => (
+                <div
+                  key={d.day}
+                  className="group relative flex flex-1 flex-col items-center gap-1"
+                >
+                  <span className="absolute -top-5 hidden text-[10px] font-semibold tabular-nums group-hover:block">
+                    {d.outQty}
+                  </span>
+                  <div
+                    className="w-full rounded-t-md bg-primary/70 transition-colors group-hover:bg-primary"
+                    style={{
+                      height: `${Math.max(4, (d.outQty / maxDaily) * 100)}%`,
+                    }}
+                  />
+                  <span className="text-[9px] text-muted-foreground">
+                    {d.day.split(" ")[0]}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="rounded-2xl border-border/70 card-soft">
+          <CardContent className="p-4">
+            <p className="text-sm font-semibold">
+              Estimasi restock (berdasarkan kecepatan keluar)
+            </p>
+            <div className="mt-2 flex flex-col gap-2">
+              {restockSoon.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  Semua produk aman untuk ≥ 7 hari ke depan.
+                </p>
+              ) : (
+                restockSoon.map((x) => (
+                  <Link
+                    key={x.productId}
+                    to={`/dashboard/stok/${x.productId}`}
+                    className="flex items-center justify-between text-sm hover:underline"
+                  >
+                    <span className="min-w-0 truncate">{x.name}</span>
+                    <span className="ml-2 shrink-0 font-semibold tabular-nums text-amber-600 dark:text-amber-400">
+                      ± {x.daysLeft} hari lagi ({x.stock} {x.unit})
+                    </span>
+                  </Link>
+                ))
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      </section>
+
+      <p className="text-center text-xs text-muted-foreground">
+        Analitik dihitung dari {a.periodDays} hari terakhir (WIB), diperbarui
+        langsung dari data transaksi.
+      </p>
+    </div>
+  );
+}
+
+/* --------------------------- Sub-komponen --------------------------- */
+
+function MiniStat({
+  icon,
+  label,
+  value,
+  tone = "default",
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  tone?: "default" | "ok" | "warn";
+}) {
+  return (
+    <Card className="rounded-2xl border-border/70 card-soft">
+      <CardContent className="p-4">
+        <div
+          className={
+            "flex size-8 items-center justify-center rounded-lg " +
+            (tone === "warn"
+              ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+              : tone === "ok"
+                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                : "bg-primary/10 text-primary")
+          }
+        >
+          {icon}
+        </div>
+        <p className="mt-2.5 text-xl font-bold leading-none tabular-nums">
+          {value}
+        </p>
+        <p className="mt-1 text-[11px] font-medium text-muted-foreground">
+          {label}
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
+function BreakdownCard({
+  title,
+  icon,
+  rows,
+}: {
+  title: string;
+  icon: React.ReactNode;
+  rows: Array<{ name: string; qty: number; pct: number }>;
+}) {
+  return (
+    <Card className="rounded-2xl border-border/70 card-soft">
+      <CardContent className="p-4">
+        <p className="flex items-center gap-1.5 text-sm font-semibold">
+          {icon}
+          {title}
+        </p>
+        <div className="mt-3 flex flex-col gap-2.5">
+          {rows.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Belum ada data — isi kanal/ekspedisi saat barang keluar.
+            </p>
+          ) : (
+            rows
+              .sort((x, y) => y.qty - x.qty)
+              .map((r) => (
+                <div key={r.name}>
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="min-w-0 truncate">{r.name}</span>
+                    <span className="ml-2 shrink-0 font-semibold tabular-nums">
+                      {r.qty} · {r.pct.toFixed(0)}%
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
+                    <div
+                      className="h-full rounded-full bg-primary/70"
+                      style={{ width: `${r.pct}%` }}
+                    />
+                  </div>
+                </div>
+              ))
+          )}
+        </div>
+      </CardContent>
+    </Card>
   );
 }

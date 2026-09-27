@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Boxes,
   ClipboardList,
+  Coins,
   LayoutDashboard,
   QrCode,
   ScanLine,
@@ -13,41 +14,41 @@ import { Link } from "react-router";
 const features = [
   {
     icon: ScanLine,
-    title: "Scan Barcode / QR",
-    desc: "Arahkan kamera HP ke barcode produk — kode, nama, warna, dan size terisi otomatis.",
+    title: "Pindai Barcode & QR",
+    desc: "Arahkan kamera HP ke label produk — kode, nama, warna, dan size terisi otomatis tanpa mengetik.",
+  },
+  {
+    icon: Coins,
+    title: "HPP Terhitung Sendiri",
+    desc: "Setiap barang masuk membawa harga pokoknya. Barang keluar otomatis dihitung HPP-nya mengikuti batch FIFO.",
   },
   {
     icon: Boxes,
     title: "Stok Masuk & Keluar",
-    desc: "Catat barang masuk per batch dan barang keluar cukup dengan dua ketukan jari.",
+    desc: "Catat penerimaan per batch dengan tanggal dan catatan, lalu keluarkan stok dalam dua ketukan.",
   },
   {
     icon: ClipboardList,
-    title: "FIFO Otomatis",
-    desc: "Barang keluar selalu diambil dari batch paling tua. Tidak ada stok menginap terlalu lama.",
-  },
-  {
-    icon: LayoutDashboard,
-    title: "Laporan Atasan",
-    desc: "Pegawai input, atasan memantau rekap harian dan kartu stok dalam satu dashboard.",
+    title: "Kartu Stok & Laporan",
+    desc: "Riwayat lengkap per produk plus rekap periode untuk atasan — kapan masuk, kapan keluar, berapa nilainya.",
   },
 ];
 
 const steps = [
   {
     n: "1",
-    title: "Scan",
-    desc: "Pegawai memindai barcode dari aplikasi cetak resi Anda.",
+    title: "Terima & Catat",
+    desc: "Input barang masuk beserta HPP per unit; sistem membentuk batch FIFO.",
   },
   {
     n: "2",
-    title: "FIFO jalan sendiri",
-    desc: "Sistem memilih batch tertua yang masih ada stoknya.",
+    title: "Pindai saat Keluar",
+    desc: "Pegawai memindai label barang; jumlah tinggal disesuaikan lalu dikonfirmasi.",
   },
   {
     n: "3",
-    title: "Terkonfirmasi",
-    desc: "Barang keluar hari itu langsung terekap di laporan.",
+    title: "Rekap Jalan Sendiri",
+    desc: "Stok, nilai persediaan, dan HPP barang keluar terupdate seketika.",
   },
 ];
 
@@ -63,10 +64,12 @@ export default function Landing() {
       <header className="sticky top-0 z-40 border-b border-border/70 bg-background/80 backdrop-blur-md">
         <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-4 sm:px-6">
           <div className="flex items-center gap-2.5">
-            <div className="flex size-9 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+            <div className="flex size-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-md shadow-primary/25">
               <Warehouse className="size-5" />
             </div>
-            <span className="text-lg font-bold tracking-tight">GudangKu</span>
+            <span className="text-lg font-bold tracking-tight">
+              Azane Warehouse
+            </span>
           </div>
           <div className="flex items-center gap-2">
             <Link
@@ -89,35 +92,37 @@ export default function Landing() {
       <section className="relative overflow-hidden">
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-0 bg-[radial-gradient(60%_50%_at_50%_0%,oklch(0.5_0.19_268/0.08),transparent_70%)]"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(60%_50%_at_50%_0%,oklch(0.46_0.23_273/0.10),transparent_70%)]"
         />
         <div className="relative mx-auto flex w-full max-w-6xl flex-col items-center px-4 pt-16 pb-20 text-center sm:px-6 sm:pt-24">
-          <span className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs font-medium text-muted-foreground card-soft">
+          <span className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs font-semibold text-muted-foreground card-soft">
             <QrCode className="size-3.5 text-primary" />
-            Sistem FIFO otomatis untuk gudang Anda
+            Internal tool untuk tim gudang Azane
           </span>
-          <h1 className="mt-6 max-w-3xl text-4xl font-extrabold leading-[1.1] tracking-tight sm:text-6xl">
-            Dashboard gudang yang enak dipakai{" "}
-            <span className="text-primary">dari HP</span>
+          <h1 className="mt-6 max-w-3xl text-4xl font-extrabold leading-[1.08] tracking-tight sm:text-6xl">
+            Stok tertata,{" "}
+            <span className="text-primary">HPP terkendali</span> — dari HP
+            Anda
           </h1>
           <p className="mt-5 max-w-2xl text-base leading-7 text-muted-foreground sm:text-lg sm:leading-8">
-            Pegawai cukup scan barcode — nama produk, warna, dan size langsung
-            terisi otomatis. Barang keluar dihitung FIFO, rekap harian jadi
-            sendiri. Versi 1: stok masuk &amp; keluar, siap dipakai hari ini.
+            Azane Warehouse merapikan alur barang masuk dan keluar sekaligus
+            menghitung HPP secara otomatis dengan metode FIFO. Pegawai cukup
+            memindai barcode; atasan melihat rekap dan nilai persediaan
+            langsung dari dashboard.
           </p>
           <div className="mt-8 flex w-full flex-col items-center justify-center gap-3 sm:w-auto sm:flex-row">
             <Link
               to="/auth"
-              className="group inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary px-7 text-base font-semibold text-primary-foreground shadow-lg shadow-primary/25 transition-all hover:bg-primary/90 hover:shadow-primary/30 sm:w-auto"
+              className="group inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary px-7 text-base font-semibold text-primary-foreground shadow-lg shadow-primary/30 transition-all hover:bg-primary/90 sm:w-auto"
             >
-              Mulai Sekarang
+              Masuk ke Dashboard
               <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
             </Link>
             <Link
               to="/auth"
               className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-border bg-card px-7 text-base font-semibold text-foreground transition-colors hover:bg-accent sm:w-auto card-soft"
             >
-              Masuk sebagai Pegawai
+              Coba sebagai Tamu
             </Link>
           </div>
 
@@ -143,7 +148,7 @@ export default function Landing() {
                   Kemeja Flanel · Biru Navy · M
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  KBL-001 · diambil dari batch 30 hari lalu
+                  AZN-001 · batch 30 hari lalu · HPP Rp68.000/unit
                 </p>
               </div>
               <div className="ml-auto text-right">
@@ -151,8 +156,9 @@ export default function Landing() {
                 <p className="text-xs text-muted-foreground">pcs</p>
               </div>
             </div>
-            <div className="mt-3 rounded-lg bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-              ✓ Terinput otomatis ke rekap hari ini
+            <div className="mt-3 flex items-center justify-between rounded-lg bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+              <span>✓ Tercatat ke rekap hari ini</span>
+              <span>HPP keluar Rp136.000</span>
             </div>
           </motion.div>
         </div>
@@ -163,10 +169,11 @@ export default function Landing() {
         <div className="mx-auto w-full max-w-6xl px-4 sm:px-6">
           <div className="mx-auto max-w-2xl text-center">
             <h2 className="text-3xl font-bold tracking-tight sm:text-4xl">
-              Semua yang gudang butuhkan, di versi pertama
+              Satu dashboard untuk stok dan biaya
             </h2>
             <p className="mt-3 text-muted-foreground">
-              Sederhana, cepat, dan fokus pada alur kerja pegawai gudang.
+              Dirancang untuk tim internal: cepat di HP, lengkap di layar
+              besar.
             </p>
           </div>
           <div className="mt-12 grid gap-5 sm:grid-cols-2">
@@ -199,7 +206,7 @@ export default function Landing() {
         <div className="mx-auto w-full max-w-6xl px-4 sm:px-6">
           <div className="mx-auto max-w-2xl text-center">
             <h2 className="text-3xl font-bold tracking-tight sm:text-4xl">
-              Alurnya cuma tiga langkah
+              Alur kerja tiga langkah
             </h2>
           </div>
           <div className="mt-12 grid gap-5 md:grid-cols-3">
@@ -233,14 +240,14 @@ export default function Landing() {
           <div className="relative overflow-hidden rounded-3xl bg-primary px-6 py-14 text-center text-primary-foreground sm:px-12">
             <div
               aria-hidden
-              className="pointer-events-none absolute inset-0 bg-[radial-gradient(50%_60%_at_80%_10%,oklch(1_0_0/0.14),transparent_70%)]"
+              className="pointer-events-none absolute inset-0 bg-[radial-gradient(50%_60%_at_80%_10%,oklch(1_0_0/0.16),transparent_70%)]"
             />
             <h2 className="relative text-3xl font-bold tracking-tight sm:text-4xl">
-              Mulai kelola gudang hari ini
+              Mulai kelola gudang Azane hari ini
             </h2>
-            <p className="relative mx-auto mt-3 max-w-xl text-primary-foreground/80">
-              Buka dashboard dari HP atau tablet, pilih peran Anda, dan mulai
-              catat stok dalam hitungan menit.
+            <p className="relative mx-auto mt-3 max-w-xl text-primary-foreground/85">
+              Buka dari HP atau tablet, pilih peran Anda, dan catat transaksi
+              pertama dalam hitungan menit.
             </p>
             <Link
               to="/auth"
@@ -257,9 +264,9 @@ export default function Landing() {
         <div className="mx-auto flex w-full max-w-6xl flex-col items-center justify-between gap-3 px-4 text-sm text-muted-foreground sm:flex-row sm:px-6">
           <div className="flex items-center gap-2">
             <Warehouse className="size-4" />
-            <span className="font-medium">GudangKu</span>
+            <span className="font-medium">Azane Warehouse</span>
           </div>
-          <span>Dashboard gudang FIFO · Versi 1</span>
+          <span>Stok, FIFO &amp; HPP · Untuk tim internal</span>
         </div>
       </footer>
     </motion.div>

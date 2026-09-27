@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { productLabel } from "@/lib/warehouse";
+import { formatRupiah, productLabel } from "@/lib/warehouse";
 
 const REGION_ID = "warehouse-scanner-region";
 
@@ -308,10 +308,16 @@ export default function Scan() {
                 </p>
                 <p className="text-sm text-muted-foreground">
                   Stok: {product.stock} {product.unit}
-                  {product.oldestBatchAt
-                    ? ` · batch tertua masuk ${new Date(product.oldestBatchAt).toLocaleDateString("id-ID")}`
-                    : ""}
+                  {product.avgHpp > 0 &&
+                    ` · HPP rata-rata ${formatRupiah(Math.round(product.avgHpp))}`}
                 </p>
+                {product.oldestBatchAt && (
+                  <p className="text-xs text-muted-foreground">
+                    Batch tertua masuk{" "}
+                    {new Date(product.oldestBatchAt).toLocaleDateString("id-ID")}{" "}
+                    — akan dipakai lebih dulu (FIFO).
+                  </p>
+                )}
               </div>
               <Button
                 size="icon"

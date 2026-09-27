@@ -4,11 +4,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { formatDate, lastNDaysRange } from "@/lib/warehouse";
+import { formatDate, formatRupiahShort, lastNDaysRange } from "@/lib/warehouse";
 import { useQuery } from "convex/react";
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  Coins,
   Crown,
   FileBarChart2,
   Layers,
@@ -30,6 +31,7 @@ type Movement = {
   productSize: string;
   unit: string;
   source?: "manual" | "scan";
+  totalHpp?: number;
 };
 
 const RANGES = [
@@ -64,6 +66,9 @@ export default function Laporan() {
     const outQty = (movements ?? [])
       .filter((m) => m.type === "out")
       .reduce((s, m) => s + m.quantity, 0);
+    const outHpp = (movements ?? [])
+      .filter((m) => m.type === "out")
+      .reduce((s, m) => s + (m.totalHpp ?? 0), 0);
     const perProduct = new Map<
       string,
       { name: string; inQty: number; outQty: number; unit: string }
@@ -87,7 +92,7 @@ export default function Laporan() {
     const topOut = Array.from(perProduct.entries())
       .sort((a, b) => b[1].outQty - a[1].outQty)
       .slice(0, 8);
-    return { inQty, outQty, perProduct, topOut };
+    return { inQty, outQty, outHpp, perProduct, topOut };
   }, [movements]);
 
   if (isLoading) {
@@ -172,7 +177,7 @@ export default function Laporan() {
       ) : (
         <>
           {/* Summary cards */}
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <Card className="rounded-2xl border-border/70 card-soft">
               <CardContent className="p-4">
                 <div className="flex size-9 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
@@ -196,6 +201,19 @@ export default function Laporan() {
                 </p>
                 <p className="mt-1 text-xs font-medium text-muted-foreground">
                   Total keluar
+                </p>
+              </CardContent>
+            </Card>
+            <Card className="rounded-2xl border-border/70 card-soft">
+              <CardContent className="p-4">
+                <div className="flex size-9 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+                  <Coins className="size-5" />
+                </div>
+                <p className="mt-3 text-2xl font-bold leading-none tabular-nums">
+                  {formatRupiahShort(summary.outHpp)}
+                </p>
+                <p className="mt-1 text-xs font-medium text-muted-foreground">
+                  HPP barang keluar
                 </p>
               </CardContent>
             </Card>

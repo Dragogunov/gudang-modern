@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { formatDateTime, relativeDayLabel } from "@/lib/warehouse";
+import { formatDateTime, relativeDayLabel, formatRupiahShort } from "@/lib/warehouse";
 import { useQuery } from "convex/react";
 import {
   ArrowDownLeft,
@@ -28,6 +28,7 @@ type Movement = {
   note?: string;
   createdByName?: string;
   source?: "manual" | "scan";
+  totalHpp?: number;
   allocations?: Array<{ batchId: string; quantity: number }>;
 };
 
@@ -148,22 +149,26 @@ export default function Riwayat() {
                         </p>
                       </div>
                       <div className="text-right">
-                        <p
-                          className={
-                            "text-sm font-bold tabular-nums " +
-                            (m.type === "in"
-                              ? "text-emerald-600 dark:text-emerald-400"
-                              : "text-rose-600 dark:text-rose-400")
-                          }
-                        >
-                          {m.type === "in" ? "+" : "−"}
-                          {m.quantity} {m.unit}
-                        </p>
-                        {m.createdByName && (
-                          <p className="text-[11px] text-muted-foreground">
-                            {m.createdByName}
-                          </p>
-                        )}
+                    <p
+                      className={
+                        "text-sm font-bold tabular-nums " +
+                        (m.type === "in"
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : "text-rose-600 dark:text-rose-400")
+                      }
+                    >
+                      {m.type === "in" ? "+" : "−"}
+                      {m.quantity} {m.unit}
+                    </p>
+                    {m.totalHpp !== undefined && m.totalHpp > 0 ? (
+                      <p className="text-[11px] font-medium text-muted-foreground">
+                        HPP {formatRupiahShort(m.totalHpp)}
+                      </p>
+                    ) : m.createdByName ? (
+                      <p className="text-[11px] text-muted-foreground">
+                        {m.createdByName}
+                      </p>
+                    ) : null}
                       </div>
                     </div>
                   ))}

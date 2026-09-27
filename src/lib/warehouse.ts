@@ -56,6 +56,33 @@ export function relativeDayLabel(ms: number): string {
   return formatDate(ms);
 }
 
+/** Format angka menjadi Rupiah, mis. Rp1.250.000 */
+export function formatRupiah(amount: number): string {
+  return new Intl.NumberFormat("id-ID", {
+    style: "currency",
+    currency: "IDR",
+    maximumFractionDigits: 0,
+  }).format(amount);
+}
+
+/** Format singkat untuk nilai besar, mis. Rp12,5 jt */
+export function formatRupiahShort(amount: number): string {
+  if (amount >= 1_000_000_000) {
+    return `Rp${(amount / 1_000_000_000).toLocaleString("id-ID", {
+      maximumFractionDigits: 1,
+    })} M`;
+  }
+  if (amount >= 1_000_000) {
+    return `Rp${(amount / 1_000_000).toLocaleString("id-ID", {
+      maximumFractionDigits: 1,
+    })} jt`;
+  }
+  if (amount >= 10_000) {
+    return `Rp${Math.round(amount / 1000).toLocaleString("id-ID")} rb`;
+  }
+  return formatRupiah(amount);
+}
+
 export function productLabel(p: {
   name: string;
   color: string;
@@ -75,4 +102,6 @@ export type ProductListItem = {
   batchCount: number;
   oldestBatchAt?: number;
   newestBatchAt?: number;
+  avgHpp: number;
+  stockValue: number;
 };

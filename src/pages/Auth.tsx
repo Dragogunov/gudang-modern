@@ -117,10 +117,10 @@ function Auth({ redirectAfterAuth }: AuthProps = {}) {
               <Warehouse className="size-6" />
             </Link>
             <h1 className="mt-4 text-2xl font-bold tracking-tight">
-              Masuk ke GudangKu
+              Masuk ke Azane Warehouse
             </h1>
             <p className="mt-1 text-sm text-muted-foreground">
-              Dashboard gudang FIFO untuk pegawai &amp; atasan
+              Dashboard stok &amp; HPP untuk tim internal Azane
             </p>
           </div>
 
@@ -273,8 +273,8 @@ function Auth({ redirectAfterAuth }: AuthProps = {}) {
           </Card>
 
           <p className="mt-6 text-center text-xs text-muted-foreground">
-            Dengan masuk, Anda setuju untuk menggunakan aplikasi ini sesuai
-            kebijakan gudang Anda.
+            Alat kerja internal tim gudang Azane. Gunakan email kerja Anda
+            atau lanjutkan sebagai tamu untuk mencoba.
           </p>
         </div>
       </div>

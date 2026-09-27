@@ -18,12 +18,13 @@ import {
   LogOut,
   Package,
   ScanLine,
+  Settings,
   UserCog,
   Warehouse,
 } from "lucide-react";
 import { useState } from "react";
 import { useMutation } from "convex/react";
-import { NavLink, Outlet, useNavigate } from "react-router";
+import { Link, NavLink, Outlet, useNavigate } from "react-router";
 import { toast } from "sonner";
 
 const nav = [
@@ -70,19 +71,31 @@ export default function AppShell() {
       {/* Top bar */}
       <header className="sticky top-0 z-40 border-b border-border/70 bg-background/85 backdrop-blur-md">
         <div className="mx-auto flex h-14 w-full max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+          <Link to="/dashboard" className="flex items-center gap-2.5">
+            <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-sm">
               <Warehouse className="size-4" />
             </div>
             <div className="leading-tight">
-              <p className="text-sm font-bold tracking-tight">GudangKu</p>
-              <p className="text-[11px] text-muted-foreground">
-                Dashboard Gudang FIFO
+              <p className="text-sm font-bold tracking-tight">
+                Azane Warehouse
+              </p>
+              <p className="hidden text-[11px] text-muted-foreground sm:block">
+                Stok &amp; HPP · Alur FIFO
               </p>
             </div>
-          </div>
+          </Link>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
+            <Link to="/dashboard/admin">
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Pengaturan"
+                className="text-muted-foreground"
+              >
+                <Settings className="size-4" />
+              </Button>
+            </Link>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -123,7 +136,7 @@ export default function AppShell() {
                       "bg-accent text-accent-foreground",
                   )}
                 >
-                  Atasan (Laporan)
+                  Atasan (Laporan & Admin)
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={handleSignOut} variant="destructive">

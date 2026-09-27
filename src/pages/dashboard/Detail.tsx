@@ -1,0 +1,701 @@
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  formatDateTime,
+  formatRupiah,
+  formatRupiahShort,
+  productLabel,
+  relativeDayLabel,
+} from "@/lib/warehouse";
+import { useMutation, useQuery } from "convex/react";
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  Boxes,
+  ChevronLeft,
+  Layers,
+  Loader2,
+  Pencil,
+} from "lucide-react";
+import { useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
+import { toast } from "sonner";
+
+export default function Detail() {
+  const { productId } = useParams();
+  const navigate = useNavigate();
+  const [editOpen, setEditOpen] = useState(false);
+  const [inOpen, setInOpen] = useState(false);
+  const [outOpen, setOutOpen] = useState(false);
+
+  const data = useQuery(
+    api.warehouse.getProduct,
+    productId ? { id: productId as Id<"products"> } : "skip",
+  );
+  const movements = useQuery(
+    api.warehouse.listMovements,
+    productId ? { productId: productId as Id<"products">, limit: 30 } : "skip",
+  );
+
+  if (data === undefined) {
+    return (
+      <div className="flex flex-col gap-4">
+        <Skeleton className="h-9 w-2/3 rounded-xl" />
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-28 rounded-2xl" />
+          ))}
+        </div>
+        <Skeleton className="h-48 rounded-2xl" />
+      </div>
+    );
+  }
+
+  if (data === null || !productId) {
+    return (
+      <Card className="rounded-2xl border-border/70 card-soft">
+        <CardContent className="flex flex-col items-center gap-3 p-10 text-center">
+          <p className="text-sm font-semibold">Produk tidak ditemukan</p>
+          <p className="text-sm text-muted-foreground">
+            Produk mungkin sudah diarsipkan atau tautannya salah.
+          </p>
+          <Link to="/dashboard/stok">
+            <Button size="sm" variant="outline">
+              Kembali ke Stok
+            </Button>
+          </Link>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const p = data.product;
+  const openBatches = data.batches.filter((b) => b.quantity > 0);
+
+  return (
+    <div className="flex flex-col gap-5">
+      {/* Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <Link
+            to="/dashboard/stok"
+            className="mb-1 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+          >
+            <ChevronLeft className="size-3.5" />
+            Kembali ke Stok
+          </Link>
+          <h1 className="truncate text-2xl font-bold tracking-tight sm:text-3xl">
+            {productLabel(p)}
+          </h1>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Badge className="bg-primary/10 text-primary hover:bg-primary/10">
+              <span className="font-mono">{p.code}</span>
+            </Badge>
+            <Badge variant="outline">FIFO</Badge>
+            <Badge variant="outline">Satuan: {p.unit}</Badge>
+          </div>
+        </div>
+        <div className="flex gap-2">
+          <Button variant="outline" className="gap-1.5" onClick={() => setEditOpen(true)}>
+            <Pencil className="size-4" />
+            Ubah
+          </Button>
+          <Button className="gap-1.5" onClick={() => setInOpen(true)}>
+            <ArrowDownLeft className="size-4" />
+            Masuk
+          </Button>
+        </div>
+      </div>
+
+      {/* Stats */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Card className="rounded-2xl border-border/70 card-soft">
+          <CardContent className="p-4">
+            <div className="flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
+              <Boxes className="size-5" />
+            </div>
+            <p className="mt-3 text-2xl font-bold leading-none tabular-nums">
+              {data.stock}
+            </p>
+            <p className="mt-1 text-xs font-medium text-muted-foreground">
+              Stok tersisa
+            </p>
+          </CardContent>
+        </Card>
+        <Card className="rounded-2xl border-border/70 card-soft">
+          <CardContent className="p-4">
+            <div className="flex size-9 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+              <Layers className="size-5" />
+            </div>
+            <p className="mt-3 text-2xl font-bold leading-none tabular-nums">
+              {formatRupiahShort(data.avgHpp)}
+            </p>
+            <p className="mt-1 text-xs font-medium text-muted-foreground">
+              HPP rata-rata stok
+            </p>
+          </CardContent>
+        </Card>
+        <Card className="rounded-2xl border-border/70 card-soft">
+          <CardContent className="p-4">
+            <div className="flex size-9 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+              <Boxes className="size-5" />
+            </div>
+            <p className="mt-3 text-2xl font-bold leading-none tabular-nums">
+              {formatRupiahShort(data.stockValue)}
+            </p>
+            <p className="mt-1 text-xs font-medium text-muted-foreground">
+              Nilai persediaan
+            </p>
+          </CardContent>
+        </Card>
+        <Card className="rounded-2xl border-border/70 card-soft">
+          <CardContent className="p-4">
+            <div className="flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+              <Layers className="size-5" />
+            </div>
+            <p className="mt-3 text-2xl font-bold leading-none tabular-nums">
+              {openBatches.length}
+            </p>
+            <p className="mt-1 text-xs font-medium text-muted-foreground">
+              Batch aktif (FIFO)
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Batches */}
+      <div>
+        <div className="mb-2 flex items-center justify-between">
+          <h2 className="text-base font-semibold tracking-tight">
+            Batch FIFO (tertua dulu)
+          </h2>
+          <Button
+            size="sm"
+            variant="outline"
+            className="gap-1.5"
+            onClick={() => setOutOpen(true)}
+            disabled={data.stock <= 0}
+          >
+            <ArrowUpRight className="size-3.5" />
+            Catat Keluar
+          </Button>
+        </div>
+        {data.batches.length === 0 ? (
+          <Card className="rounded-2xl border-dashed border-border/70 card-soft">
+            <CardContent className="p-8 text-center text-sm text-muted-foreground">
+              Belum ada barang masuk untuk produk ini.
+            </CardContent>
+          </Card>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {data.batches.map((b, i) => (
+              <Card
+                key={b._id}
+                className={
+                  "rounded-2xl border-border/70 card-soft " +
+                  (b.quantity <= 0 ? "opacity-55" : "")
+                }
+              >
+                <CardContent className="flex items-center gap-3 p-4">
+                  <Badge
+                    variant="outline"
+                    className="shrink-0 font-mono text-[11px]"
+                  >
+                    #{i + 1}
+                  </Badge>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold">
+                      {relativeDayLabel(b.receivedAt)}
+                      {b.note && (
+                        <span className="font-normal text-muted-foreground">
+                          {" "}
+                          · {b.note}
+                        </span>
+                      )}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {formatDateTime(b.receivedAt)} ·{" "}
+                      {b.unitCost
+                        ? `HPP ${formatRupiah(b.unitCost)}/unit`
+                        : "HPP belum diisi"}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-lg font-bold leading-none tabular-nums">
+                      {b.quantity}
+                      <span className="text-xs font-normal text-muted-foreground">
+                        {" "}
+                        / {b.initialQuantity}
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      sisa / awal
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Movements */}
+      <div>
+        <h2 className="mb-2 text-base font-semibold tracking-tight">
+          Riwayat produk ini
+        </h2>
+        {movements === undefined ? (
+          <p className="text-sm text-muted-foreground">Memuat…</p>
+        ) : movements.length === 0 ? (
+          <Card className="rounded-2xl border-dashed border-border/70 card-soft">
+            <CardContent className="p-8 text-center text-sm text-muted-foreground">
+              Belum ada pergerakan.
+            </CardContent>
+          </Card>
+        ) : (
+          <Card className="rounded-2xl border-border/70 card-soft">
+            <CardContent className="divide-y divide-border/60 p-0">
+              {movements.map((m) => (
+                <div key={m._id} className="flex items-center gap-3 px-4 py-3">
+                  <div
+                    className={
+                      "flex size-9 shrink-0 items-center justify-center rounded-lg " +
+                      (m.type === "in"
+                        ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                        : "bg-rose-500/10 text-rose-600 dark:text-rose-400")
+                    }
+                  >
+                    {m.type === "in" ? (
+                      <ArrowDownLeft className="size-5" />
+                    ) : (
+                      <ArrowUpRight className="size-5" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium">
+                      {m.type === "in" ? "Barang masuk" : "Barang keluar"}
+                      {m.source === "scan" && (
+                        <span className="text-muted-foreground"> · via scan</span>
+                      )}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {formatDateTime(m.movedAt)}
+                      {m.reference && ` · ${m.reference}`}
+                      {m.createdByName && ` · ${m.createdByName}`}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p
+                      className={
+                        "text-sm font-bold tabular-nums " +
+                        (m.type === "in"
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : "text-rose-600 dark:text-rose-400")
+                      }
+                    >
+                      {m.type === "in" ? "+" : "−"}
+                      {m.quantity} {m.unit}
+                    </p>
+                    {m.totalHpp !== undefined && m.totalHpp > 0 && (
+                      <p className="text-[11px] text-muted-foreground">
+                        HPP {formatRupiahShort(m.totalHpp)}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        )}
+      </div>
+
+      <ProductEditDialog
+        open={editOpen}
+        product={p}
+        onClose={() => setEditOpen(false)}
+      />
+      {inOpen && (
+        <StockInDialog productId={p._id} unit={p.unit} onClose={() => setInOpen(false)} />
+      )}
+      {outOpen && (
+        <StockOutDialog
+          productId={p._id}
+          unit={p.unit}
+          stock={data.stock}
+          onClose={() => setOutOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+/* --------------------------- Edit dialog --------------------------- */
+
+function ProductEditDialog({
+  open,
+  product,
+  onClose,
+}: {
+  open: boolean;
+  product: {
+    _id: Id<"products">;
+    code: string;
+    name: string;
+    color: string;
+    size: string;
+    unit: string;
+    defaultCost?: number;
+  };
+  onClose: () => void;
+}) {
+  const [code, setCode] = useState(product.code);
+  const [name, setName] = useState(product.name);
+  const [color, setColor] = useState(product.color);
+  const [size, setSize] = useState(product.size);
+  const [unit, setUnit] = useState(product.unit);
+  const [defaultCost, setDefaultCost] = useState(
+    product.defaultCost ? String(product.defaultCost) : "",
+  );
+  const [saving, setSaving] = useState(false);
+
+  const upsertProduct = useMutation(api.warehouse.upsertProduct);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await upsertProduct({
+        id: product._id,
+        code,
+        name,
+        color,
+        size,
+        unit,
+        defaultCost: defaultCost ? Number(defaultCost) : undefined,
+      });
+      toast.success("Perubahan tersimpan.");
+      onClose();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menyimpan.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="rounded-2xl sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Ubah Produk</DialogTitle>
+          <DialogDescription>
+            Kode dipakai sebagai isi barcode/QR saat scan.
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-1.5">
+              <Label htmlFor="e-code">Kode produk *</Label>
+              <Input
+                id="e-code"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                required
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="e-name">Nama produk *</Label>
+              <Input
+                id="e-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <div className="grid gap-1.5">
+              <Label htmlFor="e-color">Warna</Label>
+              <Input
+                id="e-color"
+                value={color}
+                onChange={(e) => setColor(e.target.value)}
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="e-size">Size</Label>
+              <Input
+                id="e-size"
+                value={size}
+                onChange={(e) => setSize(e.target.value)}
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="e-unit">Satuan</Label>
+              <Input
+                id="e-unit"
+                value={unit}
+                onChange={(e) => setUnit(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="e-cost">HPP default (Rp / unit)</Label>
+            <Input
+              id="e-cost"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              value={defaultCost}
+              onChange={(e) => setDefaultCost(e.target.value)}
+              placeholder="mis. 85000"
+            />
+            <p className="text-xs text-muted-foreground">
+              Terisi otomatis saat input barang masuk berikutnya — tetap bisa
+              diubah per batch.
+            </p>
+          </div>
+          <DialogFooter className="mt-2">
+            <Button type="button" variant="ghost" onClick={onClose}>
+              Batal
+            </Button>
+            <Button type="submit" disabled={saving} className="gap-2">
+              {saving && <Loader2 className="size-4 animate-spin" />}
+              Simpan
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/* --------------------------- Stock-in dialog --------------------------- */
+
+function StockInDialog({
+  productId,
+  unit,
+  onClose,
+}: {
+  productId: Id<"products">;
+  unit: string;
+  onClose: () => void;
+}) {
+  const [qty, setQty] = useState("10");
+  const [cost, setCost] = useState("");
+  const [date, setDate] = useState(() =>
+    new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(
+      Date.now(),
+    ),
+  );
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const stockIn = useMutation(api.warehouse.stockIn);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const n = parseInt(qty, 10);
+    if (!Number.isFinite(n) || n <= 0) {
+      toast.error("Jumlah harus lebih dari 0.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const receivedAt = new Date(`${date}T00:00:00+07:00`).getTime();
+      await stockIn({
+        productId,
+        quantity: n,
+        unitCost: cost ? Number(cost) : undefined,
+        receivedAt,
+        note: note || undefined,
+      });
+      toast.success(`${n} ${unit} masuk — batch FIFO baru dibuat.`);
+      onClose();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menyimpan.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="rounded-2xl sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle>Barang Masuk</DialogTitle>
+          <DialogDescription>
+            Batch baru akan masuk antrean FIFO sesuai tanggal masuk.
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-1.5">
+              <Label htmlFor="di-qty">Jumlah</Label>
+              <Input
+                id="di-qty"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                value={qty}
+                onChange={(e) => setQty(e.target.value)}
+                required
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="di-date">Tanggal masuk</Label>
+              <Input
+                id="di-date"
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="di-cost">HPP per unit (Rp)</Label>
+            <Input
+              id="di-cost"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              value={cost}
+              onChange={(e) => setCost(e.target.value)}
+              placeholder="mis. 85000"
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="di-note">Catatan (opsional)</Label>
+            <Input
+              id="di-note"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="mis. PO-2026 / supplier A"
+            />
+          </div>
+          <DialogFooter className="mt-2">
+            <Button type="button" variant="ghost" onClick={onClose}>
+              Batal
+            </Button>
+            <Button type="submit" disabled={saving} className="gap-2">
+              {saving && <Loader2 className="size-4 animate-spin" />}
+              Simpan Masuk
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/* --------------------------- Stock-out dialog --------------------------- */
+
+function StockOutDialog({
+  productId,
+  unit,
+  stock,
+  onClose,
+}: {
+  productId: Id<"products">;
+  unit: string;
+  stock: number;
+  onClose: () => void;
+}) {
+  const [qty, setQty] = useState("1");
+  const [reference, setReference] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const stockOut = useMutation(api.warehouse.stockOut);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const n = parseInt(qty, 10);
+    if (!Number.isFinite(n) || n <= 0) {
+      toast.error("Jumlah harus lebih dari 0.");
+      return;
+    }
+    if (n > stock) {
+      toast.error(`Stok tidak cukup. Sisa: ${stock} ${unit}.`);
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await stockOut({
+        productId,
+        quantity: n,
+        reference: reference || undefined,
+        source: "manual",
+      });
+      toast.success(
+        `${n} ${unit} keluar · HPP FIFO ${formatRupiah(res.totalHpp)}`,
+      );
+      onClose();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menyimpan.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="rounded-2xl sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle>Barang Keluar (FIFO)</DialogTitle>
+          <DialogDescription>
+            Sistem mengambil dari batch tertua dulu; HPP mengikuti batch yang
+            dipakai.
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-1.5">
+              <Label htmlFor="do-qty">Jumlah</Label>
+              <Input
+                id="do-qty"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={stock}
+                value={qty}
+                onChange={(e) => setQty(e.target.value)}
+                required
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="do-ref">Referensi</Label>
+              <Input
+                id="do-ref"
+                value={reference}
+                onChange={(e) => setReference(e.target.value)}
+                placeholder="mis. RC-2026-00123"
+              />
+            </div>
+          </div>
+          <DialogFooter className="mt-2">
+            <Button type="button" variant="ghost" onClick={onClose}>
+              Batal
+            </Button>
+            <Button type="submit" disabled={saving} className="gap-2">
+              {saving && <Loader2 className="size-4 animate-spin" />}
+              Simpan Keluar
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

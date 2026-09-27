@@ -51,6 +51,7 @@ const schema = defineSchema(
       color: v.string(), // warna
       size: v.string(), // size
       unit: v.string(), // satuan (pcs, lusin, dsb)
+      defaultCost: v.optional(v.number()), // HPP default per unit untuk pengisian cepat
       archived: v.optional(v.boolean()),
     })
       .index("code", ["code"])
@@ -63,6 +64,7 @@ const schema = defineSchema(
       productId: v.id("products"),
       quantity: v.number(), // sisa stok di batch ini
       initialQuantity: v.number(), // jumlah saat barang masuk
+      unitCost: v.optional(v.number()), // HPP per unit pada batch ini
       receivedAt: v.number(), // tanggal masuk (ms)
       note: v.optional(v.string()),
       createdBy: v.optional(v.id("users")),
@@ -73,10 +75,12 @@ const schema = defineSchema(
       productId: v.id("products"),
       type: v.union(v.literal("in"), v.literal("out")),
       quantity: v.number(),
+      unitCost: v.optional(v.number()), // HPP per unit (untuk type "in")
       // FIFO allocation (hanya untuk type "out"): batchId -> qty diambil
       allocations: v.optional(
         v.array(v.object({ batchId: v.id("stockBatches"), quantity: v.number() })),
       ),
+      totalHpp: v.optional(v.number()), // total HPP alokasi FIFO (untuk type "out")
       reference: v.optional(v.string()), // no. referensi / resi
       note: v.optional(v.string()),
       movedAt: v.number(), // tanggal transaksi (ms)

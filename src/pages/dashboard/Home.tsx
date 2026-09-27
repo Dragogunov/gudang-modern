@@ -4,11 +4,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { formatRupiahShort } from "@/lib/warehouse";
 import { useQuery } from "convex/react";
 import {
   ArrowDownLeft,
   ArrowUpRight,
   Boxes,
+  Coins,
   Link2,
   PackageOpen,
   Plus,
@@ -26,6 +28,7 @@ export default function Home() {
     products === undefined || todayRange === undefined || recent === undefined;
 
   const totalStock = products?.reduce((s, p) => s + p.stock, 0) ?? 0;
+  const totalValue = products?.reduce((s, p) => s + p.stockValue, 0) ?? 0;
   const lowStock = products?.filter((p) => p.stock <= 10) ?? [];
 
   return (
@@ -33,10 +36,11 @@ export default function Home() {
       {/* Greeting */}
       <div>
         <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
-          Beranda Gudang
+          Ringkasan Gudang
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Rekap cepat stok dan aktivitas hari ini.
+          Pantau alur barang masuk–keluar dan nilai persediaan (HPP) dalam
+          satu tampilan.
         </p>
       </div>
 
@@ -81,7 +85,20 @@ export default function Home() {
                 {totalStock}
               </p>
               <p className="mt-1 text-xs font-medium text-muted-foreground">
-                Total stok gudang
+                Total unit di gudang
+              </p>
+            </CardContent>
+          </Card>
+          <Card className="rounded-2xl border-border/70 card-soft">
+            <CardContent className="p-4">
+              <div className="flex size-9 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+                <Coins className="size-5" />
+              </div>
+              <p className="mt-3 text-2xl font-bold leading-none tabular-nums">
+                {formatRupiahShort(totalValue)}
+              </p>
+              <p className="mt-1 text-xs font-medium text-muted-foreground">
+                Nilai persediaan (HPP)
               </p>
             </CardContent>
           </Card>
@@ -111,19 +128,6 @@ export default function Home() {
               </p>
             </CardContent>
           </Card>
-          <Card className="rounded-2xl border-border/70 card-soft">
-            <CardContent className="p-4">
-              <div className="flex size-9 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400">
-                <TrendingUp className="size-5" />
-              </div>
-              <p className="mt-3 text-2xl font-bold leading-none tabular-nums">
-                {products?.length ?? 0}
-              </p>
-              <p className="mt-1 text-xs font-medium text-muted-foreground">
-                Varian produk
-              </p>
-            </CardContent>
-          </Card>
         </div>
       )}
 
@@ -132,17 +136,18 @@ export default function Home() {
         <Card className="rounded-2xl border-amber-500/30 bg-amber-500/5 card-soft">
           <CardContent className="p-4">
             <p className="text-sm font-semibold text-amber-700 dark:text-amber-400">
-              Stok menipis ({lowStock.length} varian ≤ 10)
+              Stok menipis ({lowStock.length} varian ≤ 10 unit)
             </p>
             <div className="mt-2 flex flex-wrap gap-1.5">
               {lowStock.slice(0, 6).map((p) => (
-                <Badge
-                  key={p._id}
-                  variant="outline"
-                  className="border-amber-500/40 text-amber-700 dark:text-amber-400"
-                >
-                  {p.name} {p.size !== "-" ? `· ${p.size}` : ""} ({p.stock})
-                </Badge>
+                <Link key={p._id} to={`/dashboard/stok/${p._id}`}>
+                  <Badge
+                    variant="outline"
+                    className="border-amber-500/40 text-amber-700 hover:bg-amber-500/10 dark:text-amber-400"
+                  >
+                    {p.name} {p.size !== "-" ? `· ${p.size}` : ""} ({p.stock})
+                  </Badge>
+                </Link>
               ))}
             </div>
           </CardContent>
@@ -171,7 +176,8 @@ export default function Home() {
               <div>
                 <p className="text-sm font-semibold">Belum ada transaksi</p>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Mulai dengan input barang masuk atau scan barang keluar.
+                  Mulai dengan mencatat barang masuk atau memindai barang
+                  keluar.
                 </p>
               </div>
               <Link to="/dashboard/stok">
@@ -186,9 +192,10 @@ export default function Home() {
           <Card className="rounded-2xl border-border/70 card-soft">
             <CardContent className="divide-y divide-border/60 p-0">
               {(recent ?? []).map((m) => (
-                <div
+                <Link
                   key={m._id}
-                  className="flex items-center gap-3 px-4 py-3"
+                  to={`/dashboard/stok/${m.productId}`}
+                  className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/40"
                 >
                   <div
                     className={
@@ -229,10 +236,12 @@ export default function Home() {
                       {m.quantity}
                     </p>
                     <p className="text-[11px] text-muted-foreground">
-                      {formatDate(m.movedAt)}
+                      {m.totalHpp !== undefined && m.totalHpp > 0
+                        ? formatRupiahShort(m.totalHpp)
+                        : formatDate(m.movedAt)}
                     </p>
                   </div>
-                </div>
+                </Link>
               ))}
             </CardContent>
           </Card>
@@ -246,11 +255,12 @@ export default function Home() {
             <Link2 className="size-5" />
           </div>
           <div className="text-sm">
-            <p className="font-semibold">Integrasi barcode</p>
+            <p className="font-semibold">Siap untuk pemindaian barcode</p>
             <p className="mt-0.5 text-muted-foreground">
-              Cetak barcode/QR dari dashboard cetak resi Anda dengan isi kode
-              produk (contoh: <span className="font-mono">KBL-001</span>). Scan
-              di sini akan otomatis mengenali produk, warna, dan size-nya.
+              Cetak barcode/QR dari aplikasi cetak resi Anda dengan isi kode
+              produk (contoh: <span className="font-mono">AZN-001</span>).
+              Setiap hasil pindaian otomatis dikenali produk, warna, size, dan
+              HPP-nya.
             </p>
           </div>
         </CardContent>

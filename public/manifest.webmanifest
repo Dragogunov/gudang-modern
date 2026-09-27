@@ -1,11 +1,11 @@
 {
-  "name": "freebuff.com application",
-  "short_name": "freebuff.com",
-  "description": "freebuff.com application",
+  "name": "Azane Warehouse",
+  "short_name": "Azane",
+  "description": "Dashboard stok & HPP untuk tim internal Azane",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",
-  "theme_color": "#000000",
+  "theme_color": "#4f46e5",
   "icons": [
     {
       "src": "/logo.svg",

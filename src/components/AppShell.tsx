@@ -1,5 +1,6 @@
 import { api } from "@/convex/_generated/api";
 import { useAuth } from "@/hooks/use-auth";
+import { Logo } from "@/components/Logo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,6 +13,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import {
+  ClipboardCheck,
   ClipboardList,
   FileBarChart2,
   LayoutDashboard,
@@ -20,8 +22,6 @@ import {
   ScanLine,
   Settings,
   UserCog,
-  Warehouse,
-  ClipboardCheck,
 } from "lucide-react";
 import { useState } from "react";
 import { useMutation } from "convex/react";
@@ -74,8 +74,8 @@ export default function AppShell() {
       <header className="sticky top-0 z-40 border-b border-border/70 bg-background/85 backdrop-blur-md">
         <div className="mx-auto flex h-14 w-full max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
           <Link to="/dashboard" className="flex items-center gap-2.5">
-            <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-sm">
-              <Warehouse className="size-4" />
+            <div className="flex size-9 items-center justify-center rounded-xl bg-foreground text-background shadow-sm">
+              <Logo className="size-6" />
             </div>
             <div className="leading-tight">
               <p className="text-sm font-bold tracking-tight">

@@ -15,7 +15,8 @@ import {
 } from "@/components/ui/input-otp";
 
 import { useAuth } from "@/hooks/use-auth";
-import { ArrowRight, Loader2, Mail, UserRound, Warehouse } from "lucide-react";
+import { Logo } from "@/components/Logo";
+import { ArrowRight, Loader2, Mail, UserRound } from "lucide-react";
 import { Suspense, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
@@ -112,9 +113,9 @@ function Auth({ redirectAfterAuth }: AuthProps = {}) {
           <div className="mb-6 flex flex-col items-center text-center">
             <Link
               to="/"
-              className="flex size-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-lg shadow-primary/25"
+              className="flex size-14 items-center justify-center rounded-2xl bg-foreground text-background shadow-lg"
             >
-              <Warehouse className="size-6" />
+              <Logo className="size-9" />
             </Link>
             <h1 className="mt-4 text-2xl font-bold tracking-tight">
               Masuk ke Azane Warehouse

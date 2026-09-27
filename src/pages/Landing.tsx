@@ -7,9 +7,9 @@ import {
   LayoutDashboard,
   QrCode,
   ScanLine,
-  Warehouse,
 } from "lucide-react";
 import { Link } from "react-router";
+import { Logo } from "@/components/Logo";
 
 const features = [
   {
@@ -64,8 +64,8 @@ export default function Landing() {
       <header className="sticky top-0 z-40 border-b border-border/70 bg-background/80 backdrop-blur-md">
         <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-4 sm:px-6">
           <div className="flex items-center gap-2.5">
-            <div className="flex size-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-md shadow-primary/25">
-              <Warehouse className="size-5" />
+            <div className="flex size-9 items-center justify-center rounded-xl bg-foreground text-background shadow-md">
+              <Logo className="size-6" />
             </div>
             <span className="text-lg font-bold tracking-tight">
               Azane Warehouse
@@ -263,7 +263,7 @@ export default function Landing() {
       <footer className="border-t border-border/70 py-8">
         <div className="mx-auto flex w-full max-w-6xl flex-col items-center justify-between gap-3 px-4 text-sm text-muted-foreground sm:flex-row sm:px-6">
           <div className="flex items-center gap-2">
-            <Warehouse className="size-4" />
+            <Logo className="size-5" />
             <span className="font-medium">Azane Warehouse</span>
           </div>
           <span>Stok, FIFO &amp; HPP · Untuk tim internal</span>

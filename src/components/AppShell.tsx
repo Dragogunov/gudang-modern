@@ -1,6 +1,7 @@
 import { api } from "@/convex/_generated/api";
 import { useAuth } from "@/hooks/use-auth";
 import { Logo } from "@/components/Logo";
+import { LiveClock } from "@/components/LiveClock";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -81,13 +82,21 @@ export default function AppShell() {
               <p className="text-sm font-bold tracking-tight">
                 Azane Warehouse
               </p>
-              <p className="hidden text-[11px] text-muted-foreground sm:block">
-                Stok &amp; HPP · Alur FIFO
-              </p>
+              <div className="flex items-center gap-2">
+                <p className="hidden text-[11px] text-muted-foreground sm:block">
+                  Stok &amp; HPP · Alur FIFO
+                </p>
+                <span className="sm:hidden">
+                  <LiveClock variant="time" />
+                </span>
+              </div>
             </div>
           </Link>
 
           <div className="flex items-center gap-1">
+            <div className="mr-1 hidden md:block">
+              <LiveClock variant="full" />
+            </div>
             <Link to="/dashboard/admin" aria-label="Pengaturan">
               <Button
                 variant="ghost"

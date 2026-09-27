@@ -27,6 +27,22 @@ export function lastNDaysRange(n: number): { start: number; end: number } {
   return { start: start - (n - 1) * 24 * 60 * 60 * 1000, end };
 }
 
+/**
+ * Rentang [mulai, selesai) untuk N bulan kalender terakhir (termasuk bulan
+ * ini). Panjang tiap bulan mengikuti kalender asli — Desember = 31 hari,
+ * Februari = 28/29 hari, dst.
+ */
+export function lastNMonthsRange(n: number): { start: number; end: number } {
+  const nowKey = localDateKey(Date.now());
+  const [y, m] = nowKey.split("-").map(Number);
+  // Tanggal 1 pukul 00:00 WIB pada bulan (n-1) bulan yang lalu.
+  const anchor = new Date(Date.UTC(y, m - 1 - (n - 1), 1, 0, 0, 0));
+  // WIB = UTC+7 → midnight WIB pada tanggal itu = 17:00 UTC hari sebelumnya.
+  const start = anchor.getTime() - 7 * 60 * 60 * 1000;
+  const end = Date.now() + 60 * 1000;
+  return { start, end };
+}
+
 export function formatDateTime(ms: number): string {
   return new Intl.DateTimeFormat("id-ID", {
     timeZone: "Asia/Jakarta",

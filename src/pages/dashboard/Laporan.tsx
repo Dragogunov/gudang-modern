@@ -52,6 +52,7 @@ const RANGES = [
   { key: "1", label: "Hari ini", days: 1 },
   { key: "7", label: "7 hari", days: 7 },
   { key: "30", label: "30 hari", days: 30 },
+  { key: "month", label: "Bulan ini", months: 1 },
 ] as const;
 
 export default function Laporan() {
@@ -61,8 +62,20 @@ export default function Laporan() {
   const [tab, setTab] = useState<"laporan" | "analitik">("laporan");
 
   const range = useMemo(() => {
-    const days = RANGES.find((r) => r.key === rangeKey)?.days ?? 7;
-    return lastNDaysRange(days);
+    const r = RANGES.find((x) => x.key === rangeKey) ?? RANGES[1];
+    if ("months" in r) {
+      const [y, m] = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Jakarta",
+        year: "numeric",
+        month: "2-digit",
+      })
+        .format(Date.now())
+        .split("-")
+        .map(Number);
+      // Tanggal 1 pukul 00:00 WIB bulan berjalan → 17:00 UTC hari sebelumnya.
+      return { start: Date.UTC(y, m - 1, 1) - 7 * 60 * 60 * 1000, end: Date.now() + 60_000 };
+    }
+    return lastNDaysRange(r.days);
   }, [rangeKey]);
 
   const movements = useQuery(
@@ -344,7 +357,7 @@ export default function Laporan() {
         )
       ) : (
         /* ------------------- TAB ANALITIK ------------------- */
-        <AnalyticsView days={RANGES.find((r) => r.key === rangeKey)?.days ?? 7} />
+        <AnalyticsView rangeKey={rangeKey} />
       )}
     </div>
   );
@@ -453,6 +466,8 @@ function LowStockSection({
 
 type Analytics = {
   periodDays: number;
+  prevPeriodDays?: number;
+  periodMode?: "days" | "month";
   stockHealth: Array<{
     productId: string;
     name: string;
@@ -481,8 +496,12 @@ type Analytics = {
   daily: Array<{ day: string; outQty: number; txns: number }>;
 };
 
-function AnalyticsView({ days }: { days: number }) {
-  const analytics = useQuery(api.warehouse.getAnalytics, { days });
+function AnalyticsView({ rangeKey }: { rangeKey: string }) {
+  // rangeKey "month" → periode bulan kalender (panjangnya mengikuti
+  // kalender asli); sisanya angka hari.
+  const args =
+    rangeKey === "month" ? { months: 1 } : { days: Number(rangeKey) || 7 };
+  const analytics = useQuery(api.warehouse.getAnalytics, args);
 
   if (analytics === undefined) {
     return (
@@ -495,6 +514,8 @@ function AnalyticsView({ days }: { days: number }) {
   }
 
   const a = analytics as Analytics;
+  const isMonth = a.periodMode === "month";
+  const keluarLabel = isMonth ? "bulan ini" : `${a.periodDays} hari`;
   const delta =
     a.prevOutQty > 0
       ? ((a.outQty - a.prevOutQty) / a.prevOutQty) * 100
@@ -533,7 +554,7 @@ function AnalyticsView({ days }: { days: number }) {
           />
           <MiniStat
             icon={<AlertTriangle className="size-4.5" />}
-            label="Stok < 5 unit"
+            label={`Stok < 5 unit`}
             value={String(a.lowStock.length)}
             tone={a.lowStock.length > 0 ? "warn" : "ok"}
           />
@@ -640,7 +661,7 @@ function AnalyticsView({ days }: { days: number }) {
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <MiniStat
             icon={<ArrowUpRight className="size-4.5" />}
-            label={`Keluar ${a.periodDays} hari`}
+            label={`Keluar ${keluarLabel}`}
             value={`${a.outQty} unit`}
           />
           <MiniStat
@@ -666,8 +687,9 @@ function AnalyticsView({ days }: { days: number }) {
             <div>
               <p className="text-sm font-semibold">Perbandingan periode</p>
               <p className="text-xs text-muted-foreground">
-                {a.periodDays} hari ini vs {a.periodDays} hari sebelumnya:{" "}
-                {a.outQty} vs {a.prevOutQty} unit
+                {isMonth
+                  ? `Bulan ini vs bulan lalu: ${a.outQty} vs ${a.prevOutQty} unit`
+                  : `${a.periodDays} hari ini vs ${a.periodDays} hari sebelumnya: ${a.outQty} vs ${a.prevOutQty} unit`}
               </p>
             </div>
             <Badge
@@ -770,7 +792,7 @@ function AnalyticsView({ days }: { days: number }) {
         <Card className="rounded-2xl border-border/70 card-soft">
           <CardContent className="p-4">
             <p className="text-sm font-semibold">
-              Tren barang keluar harian ({a.periodDays} hari)
+              Tren barang keluar harian ({keluarLabel})
             </p>
             <div className="mt-4 flex h-32 items-end gap-1.5">
               {a.daily.map((d) => (
@@ -826,8 +848,9 @@ function AnalyticsView({ days }: { days: number }) {
       </section>
 
       <p className="text-center text-xs text-muted-foreground">
-        Analitik dihitung dari {a.periodDays} hari terakhir (WIB), diperbarui
-        langsung dari data transaksi.
+        {isMonth
+          ? `Analitik dihitung dari tanggal 1 bulan ini (${a.periodDays} hari), diperbarui langsung dari data transaksi.`
+          : `Analitik dihitung dari ${a.periodDays} hari terakhir (WIB), diperbarui langsung dari data transaksi.`}
       </p>
     </div>
   );

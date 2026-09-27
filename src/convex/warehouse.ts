@@ -356,14 +356,39 @@ function wibDayStart(offsetDays: number): number {
   return new Date(`${key}T00:00:00+07:00`).getTime();
 }
 
-/** Bundel KPI gudang untuk halaman Analitik. */
+/**
+ * Bundel KPI gudang untuk halaman Analitik.
+ * Dua mode periode:
+ *  - `days: N`    → N hari terakhir (termasuk hari ini).
+ *  - `months: N`  → N bulan kalender (panjang bulan mengikuti kalender
+ *    asli — Desember = 31 hari, Februari = 28/29 hari, dst).
+ */
 export const getAnalytics = query({
-  args: { days: v.optional(v.number()) },
-  handler: async (ctx, { days }) => {
-    const periodDays = days ?? 7;
-    const periodStart = wibDayStart(periodDays - 1);
-    const prevStart = wibDayStart(periodDays * 2 - 1);
+  args: { days: v.optional(v.number()), months: v.optional(v.number()) },
+  handler: async (ctx, { days, months }) => {
     const now = Date.now();
+
+    // Pukul 00:00 WIB pada tanggal 1, `monthsBack` bulan yang lalu.
+    const wibMonthStart = (monthsBack: number): number => {
+      const key = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Jakarta",
+        year: "numeric",
+        month: "2-digit",
+      }).format(now); // YYYY-MM
+      const [y, m] = key.split("-").map(Number);
+      const anchor = new Date(Date.UTC(y, m - 1 - monthsBack, 1));
+      // WIB = UTC+7 → midnight WIB tanggal 1 = 17:00 UTC hari sebelumnya.
+      return anchor.getTime() - 7 * 60 * 60 * 1000;
+    };
+    // Jumlah hari pada bulan kalender WIB (hitung dari panjang bulannya).
+    const wibDaysInMonth = (monthsBack: number): number =>
+      Math.round((wibMonthStart(monthsBack - 1) - wibMonthStart(monthsBack)) / 86_400_000);
+
+    const useMonths = months !== undefined;
+    const periodDays = useMonths ? wibDaysInMonth(0) : (days ?? 7);
+    const periodStart = useMonths ? wibMonthStart(0) : wibDayStart(periodDays - 1);
+    const prevStart = useMonths ? wibMonthStart(1) : wibDayStart(periodDays * 2 - 1);
+    const prevPeriodDays = useMonths ? wibDaysInMonth(1) : periodDays;
 
     const allMovements = await ctx.db
       .query("movements")
@@ -479,9 +504,17 @@ export const getAnalytics = query({
       .slice(0, 3);
 
     /* ---------- 5. Tren harian & perbandingan periode ---------- */
-    const daily: Array<{ day: string; outQty: number; txns: number }> = [];
-    for (let i = periodDays - 1; i >= 0; i--) {
+    // Mode hari: N hari terakhir. Mode bulan: dari tanggal 1 bulan ini
+    // sampai hari ini (panjangnya otomatis mengikuti kalender).
+    const dayStarts: number[] = [];
+    for (let i = 0; i < 400; i++) {
       const s = wibDayStart(i);
+      if (useMonths ? s < periodStart : i >= periodDays) break;
+      dayStarts.push(s);
+    }
+    dayStarts.reverse();
+    const daily: Array<{ day: string; outQty: number; txns: number }> = [];
+    for (const s of dayStarts) {
       const e = s + 86_400_000;
       const dayRows = allMovements.filter(
         (m) => m.type === "out" && m.movedAt >= s && m.movedAt < e,
@@ -499,6 +532,8 @@ export const getAnalytics = query({
 
     return {
       periodDays,
+      prevPeriodDays,
+      periodMode: useMonths ? ("month" as const) : ("days" as const),
       stockHealth,
       totalValue,
       lowStock,

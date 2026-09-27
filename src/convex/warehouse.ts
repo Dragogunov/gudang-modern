@@ -267,10 +267,7 @@ export const getAnalytics = query({
       .withIndex("by_date", (q) => q.gte("movedAt", prevStart).lt("movedAt", now + 60_000))
       .collect();
     const products = await ctx.db.query("products").collect();
-    const productMap = new Map(products.map((p) => [p._id, p]));
-    const batches = await ctx.db.query("stockBatches")
-      .withIndex("by_product", (q) => q.gte("productId", "" as never))
-      .collect();
+    const batches = await ctx.db.query("stockBatches").collect();
 
     const active = products.filter((p) => !p.archived);
 

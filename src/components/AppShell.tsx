@@ -19,6 +19,7 @@ import {
   LayoutDashboard,
   LogOut,
   Package,
+  RotateCcw,
   ScanLine,
   Settings,
   UserCog,
@@ -33,7 +34,6 @@ const nav = [
   { to: "/dashboard/scan", label: "Scan", icon: ScanLine },
   { to: "/dashboard/stok", label: "Stok", icon: Package },
   { to: "/dashboard/opname", label: "Opname", icon: ClipboardCheck },
-  { to: "/dashboard/riwayat", label: "Riwayat", icon: ClipboardList },
   { to: "/dashboard/laporan", label: "Laporan", icon: FileBarChart2 },
 ];
 

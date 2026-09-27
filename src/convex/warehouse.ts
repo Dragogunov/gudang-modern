@@ -207,6 +207,109 @@ async function allocateFifo(
   return allocations;
 }
 
+/**
+ * Catat RETUR: barang kembali dari pelanggan (masuk lagi ke stok, kembali
+ * ke batch asalnya bila masih ada) atau barang dikembalikan ke supplier.
+ */
+export const recordReturn = mutation({
+  args: {
+    productId: v.id("products"),
+    quantity: v.number(),
+    direction: v.union(v.literal("customer"), v.literal("supplier")),
+    reason: v.optional(v.string()),
+    reference: v.optional(v.string()),
+  },
+  handler: async (
+    ctx,
+    { productId, quantity, direction, reason, reference },
+  ) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw new Error("Jumlah harus lebih dari 0.");
+    }
+    const product = await ctx.db.get(productId);
+    if (!product) throw new Error("Produk tidak ditemukan.");
+    const user = await ctx.db.get(userId);
+    const now = Date.now();
+
+    if (direction === "customer") {
+      // Barang kembali dari pelanggan: masukkan ke batch stok yang masih
+      // terbuka paling tua supaya FIFO tetap konsisten (nilai HPP ikut batch).
+      const open = (
+        await ctx.db
+          .query("stockBatches")
+          .withIndex("by_product", (q) => q.eq("productId", productId))
+          .collect()
+      )
+        .filter((b) => b.quantity > 0)
+        .sort(
+          (a, b) =>
+            a.receivedAt - b.receivedAt || a._creationTime - b._creationTime,
+        );
+      if (open.length > 0) {
+        const target = open[0];
+        await ctx.db.patch(target._id, {
+          quantity: target.quantity + quantity,
+        });
+      } else {
+        // Tidak ada batch terbuka: buat batch retur baru dengan HPP default.
+        await ctx.db.insert("stockBatches", {
+          productId,
+          quantity,
+          initialQuantity: quantity,
+          unitCost: product.defaultCost ?? undefined,
+          receivedAt: now,
+          note: "Retur dari pelanggan",
+          createdBy: userId,
+        });
+      }
+      await ctx.db.insert("movements", {
+        productId,
+        type: "in",
+        quantity,
+        isReturn: true,
+        returnReason: reason?.trim() || undefined,
+        reference: reference?.trim() || undefined,
+        note: "Retur dari pelanggan",
+        movedAt: now,
+        createdBy: userId,
+        createdByName: user?.name ?? user?.email ?? undefined,
+        source: "manual",
+      });
+    } else {
+      // Retur ke supplier: kurangi stok dari batch paling tua (FIFO).
+      const allocations = await allocateFifo(ctx, productId, quantity);
+      let totalHpp = 0;
+      for (const a of allocations) {
+        const batch = await ctx.db.get(a.batchId);
+        if (!batch) continue;
+        totalHpp += a.quantity * (batch.unitCost ?? 0);
+        await ctx.db.patch(batch._id, {
+          quantity: batch.quantity - a.quantity,
+        });
+      }
+      await ctx.db.insert("movements", {
+        productId,
+        type: "out",
+        quantity,
+        allocations,
+        totalHpp,
+        isReturn: true,
+        returnReason: reason?.trim() || undefined,
+        reference: reference?.trim() || undefined,
+        note: "Retur ke supplier",
+        movedAt: now,
+        createdBy: userId,
+        createdByName: user?.name ?? user?.email ?? undefined,
+        source: "manual",
+      });
+    }
+
+    return { ok: true };
+  },
+});
+
 /** Rekap hari ini (WIB): total barang masuk & keluar. */
 export const todayRange = query({
   args: {},
@@ -326,6 +429,13 @@ export const getAnalytics = query({
     const sumQty = (arr: typeof period) => arr.reduce((s, m) => s + m.quantity, 0);
     const outQty = sumQty(period);
     const prevOutQty = sumQty(prevPeriod);
+    const returnCount = period.filter((m) => m.isReturn).length;
+    const returnQty = period
+      .filter((m) => m.isReturn)
+      .reduce((s, m) => s + m.quantity, 0);
+    const noRefOut = period.filter(
+      (m) => m.type === "out" && !m.reference && !m.isReturn,
+    ).length;
     const platformMap = new Map<string, { qty: number; txns: number }>();
     const expeditionMap = new Map<string, { qty: number; txns: number }>();
     for (const m of period) {
@@ -398,6 +508,9 @@ export const getAnalytics = query({
       prevOutQty,
       avgQtyPerTxn,
       outHpp,
+      returnCount,
+      returnQty,
+      noRefOut,
       platforms: Array.from(platformMap.entries()).map(([k, v]) => ({ name: k, ...v })),
       expeditions: Array.from(expeditionMap.entries()).map(([k, v]) => ({ name: k, ...v })),
       staffBreakdown,

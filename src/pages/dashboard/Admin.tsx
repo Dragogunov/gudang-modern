@@ -18,6 +18,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatRupiah } from "@/lib/warehouse";
 import { useMutation, useQuery } from "convex/react";
 import {
+  AlertTriangle,
   Archive,
   Boxes,
   Crown,
@@ -97,7 +98,7 @@ export default function Admin() {
           </TabsTrigger>
           <TabsTrigger value="kanal" className="gap-1.5">
             <Truck className="size-4" />
-            Kanal &amp; Ekspedisi
+            Kanal &amp; Preferensi
           </TabsTrigger>
           <TabsTrigger value="supplier" className="gap-1.5">
             <Store className="size-4" />
@@ -456,18 +457,26 @@ function ChannelTab() {
   const [expeditions, setExpeditions] = useState<string[] | null>(null);
   const [newPlatform, setNewPlatform] = useState("");
   const [newExpedition, setNewExpedition] = useState("");
+  const [threshold, setThreshold] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const p = platforms ?? settings?.platforms ?? [];
   const e = expeditions ?? settings?.expeditions ?? [];
+  const th =
+    threshold !== null ? threshold : String(settings?.lowStockThreshold ?? 5);
 
   const save = async () => {
     setSaving(true);
     try {
-      await saveChannelOptions({ platforms: p, expeditions: e });
-      toast.success("Pilihan kanal & ekspedisi tersimpan.");
+      await saveChannelOptions({
+        platforms: p,
+        expeditions: e,
+        lowStockThreshold: parseInt(th, 10) || 0,
+      });
+      toast.success("Preferensi tersimpan.");
       setPlatforms(null);
       setExpeditions(null);
+      setThreshold(null);
     } catch {
       toast.error("Gagal menyimpan.");
     } finally {
@@ -501,9 +510,33 @@ function ChannelTab() {
         placeholder="mis. Ninja Van"
       />
 
+      <Card className="rounded-2xl border-border/70 card-soft">
+        <CardContent className="p-4">
+          <p className="flex items-center gap-1.5 text-sm font-semibold">
+            <AlertTriangle className="size-4 text-amber-500" />
+            Batas minimum stok (Low Stock Alert)
+          </p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Varian dengan stok ≤ angka ini muncul di peringatan stok menipis
+            di Beranda dan Laporan.
+          </p>
+          <div className="mt-3 flex items-center gap-2">
+            <Input
+              type="number"
+              inputMode="numeric"
+              min={0}
+              value={th}
+              onChange={(e) => setThreshold(e.target.value)}
+              className="w-28"
+            />
+            <span className="text-sm text-muted-foreground">unit</span>
+          </div>
+        </CardContent>
+      </Card>
+
       <Button onClick={save} disabled={saving} className="self-start gap-2">
         {saving && <Loader2 className="size-4 animate-spin" />}
-        Simpan Pilihan
+        Simpan Preferensi
       </Button>
     </div>
   );

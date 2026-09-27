@@ -1,4 +1,5 @@
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -12,7 +13,10 @@ import {
   Layers,
   Loader2,
   PackageX,
+  Plus,
   ScanLine,
+  ShoppingCart,
+  Trash2,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -21,29 +25,37 @@ import { formatRupiah, productLabel } from "@/lib/warehouse";
 
 const REGION_ID = "warehouse-scanner-region";
 
+type CartItem = {
+  productId: Id<"products">;
+  code: string;
+  label: string;
+  unit: string;
+  stock: number;
+  qty: number;
+};
+
 export default function Scan() {
   const [scanning, setScanning] = useState(false);
   const [starting, setStarting] = useState(false);
   const [manualCode, setManualCode] = useState("");
-  const [scannedCode, setScannedCode] = useState<string | null>(null);
-  const [qty, setQty] = useState("1");
-  const [platform, setPlatform] = useState("");
-  const [expedition, setExpedition] = useState("");
+  const [pendingCode, setPendingCode] = useState<string | null>(null);
+  const [cart, setCart] = useState<CartItem[]>([]);
   const [confirming, setConfirming] = useState(false);
   const [lastOut, setLastOut] = useState<{
-    label: string;
+    items: number;
     qty: number;
-    unit: string;
     hpp: number;
   } | null>(null);
 
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const lastScanRef = useRef<{ code: string; at: number }>({ code: "", at: 0 });
+  const cartRef = useRef<CartItem[]>([]);
+  cartRef.current = cart;
 
   const stockOut = useMutation(api.warehouse.stockOut);
-  const product = useQuery(
+  const foundProduct = useQuery(
     api.warehouse.getProductByCode,
-    scannedCode ? { code: scannedCode } : "skip",
+    pendingCode ? { code: pendingCode } : "skip",
   );
   const today = useQuery(api.warehouse.todayRange, {});
 
@@ -72,6 +84,54 @@ export default function Scan() {
     };
   }, []);
 
+  const addCodeToCart = useCallback(
+    (rawCode: string) => {
+      const code = rawCode.trim();
+      if (!code) return;
+      const existing = cartRef.current.find((i) => i.code === code);
+      if (existing) {
+        setCart((c) =>
+          c.map((i) =>
+            i.productId === existing.productId
+              ? { ...i, qty: Math.min(i.stock, i.qty + 1) || i.qty + 1 }
+              : i,
+          ),
+        );
+        toast.info(`${code} sudah di keranjang — jumlah +1`);
+        return;
+      }
+      setPendingCode(code);
+    },
+    [],
+  );
+
+  // Saat produk dari hasil scan selesai dimuat, masukkan ke keranjang.
+  useEffect(() => {
+    if (!pendingCode) return;
+    if (foundProduct === undefined) return; // masih memuat
+    if (foundProduct === null) {
+      toast.error(`Kode "${pendingCode}" tidak ditemukan di katalog.`);
+      setPendingCode(null);
+      return;
+    }
+    const p = foundProduct;
+    setCart((c) => {
+      if (c.some((i) => i.productId === p._id)) return c;
+      return [
+        ...c,
+        {
+          productId: p._id,
+          code: p.code,
+          label: productLabel({ name: p.name, color: p.color, size: p.size }),
+          unit: p.unit,
+          stock: p.stock,
+          qty: 1,
+        },
+      ];
+    });
+    setPendingCode(null);
+  }, [pendingCode, foundProduct]);
+
   const startScanner = async () => {
     if (scanning || starting) return;
     setStarting(true);
@@ -85,12 +145,19 @@ export default function Scan() {
         (decoded) => {
           const now = Date.now();
           const last = lastScanRef.current;
-          if (last.code === decoded && now - last.at < 2500) return;
+          if (last.code === decoded && now - last.at < 2000) return;
           lastScanRef.current = { code: decoded, at: now };
-          void stopScanner();
-          setScannedCode(decoded);
-          setQty("1");
-          toast.success(`Barcode terbaca: ${decoded}`);
+          // QR berisi beberapa kode produk, dipisah baris/koma/titik-koma/spasi
+          const codes = decoded
+            .split(/[\n,;]+|\s{2,}/)
+            .map((c) => c.trim())
+            .filter(Boolean);
+          if (codes.length > 1) {
+            toast.success(`${codes.length} kode terbaca dari QR`);
+            codes.forEach((c) => addCodeToCart(c));
+          } else {
+            addCodeToCart(decoded);
+          }
         },
         () => {
           /* frame tanpa barcode — abaikan */
@@ -111,57 +178,49 @@ export default function Scan() {
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const code = manualCode.trim();
-    if (!code) return;
-    setLastOut(null);
-    setScannedCode(code);
-    setQty("1");
+    const raw = manualCode.trim();
+    if (!raw) return;
+    raw
+      .split(/[\n,;]+/)
+      .map((c) => c.trim())
+      .filter(Boolean)
+      .forEach((c) => addCodeToCart(c));
+    setManualCode("");
   };
 
-  const closeResult = () => {
-    setScannedCode(null);
-    setQty("1");
-    setPlatform("");
-    setExpedition("");
+  const updateQty = (productId: Id<"products">, qty: number) => {
+    setCart((c) =>
+      c.map((i) =>
+        i.productId === productId
+          ? { ...i, qty: Math.max(1, Math.min(i.stock || 1, qty)) }
+          : i,
+      ),
+    );
   };
 
-  const platformSettings = useQuery(api.settings.getAppSettings, {});
-  const PLATFORMS = platformSettings?.platforms ?? [];
-  const EXPEDITIONS = platformSettings?.expeditions ?? [];
+  const removeItem = (productId: Id<"products">) => {
+    setCart((c) => c.filter((i) => i.productId !== productId));
+  };
 
-  const handleConfirm = async () => {
-    if (!product) return;
-    const n = parseInt(qty, 10);
-    if (!Number.isFinite(n) || n <= 0) {
-      toast.error("Jumlah harus lebih dari 0.");
-      return;
-    }
-    if (n > product.stock) {
-      toast.error(`Stok tidak cukup. Sisa: ${product.stock} ${product.unit}.`);
-      return;
-    }
+  const handleConfirmAll = async () => {
+    if (cart.length === 0) return;
     setConfirming(true);
     try {
-      const res = await stockOut({
-        productId: product._id,
-        quantity: n,
-        source: "scan",
-        platform: platform || undefined,
-        expedition: expedition || undefined,
-      });
-      setLastOut({
-        label: productLabel({
-          name: product.name,
-          color: product.color,
-          size: product.size,
-        }),
-        qty: n,
-        unit: product.unit,
-        hpp: res.totalHpp,
-      });
-      closeResult();
+      let totalHpp = 0;
+      let totalQty = 0;
+      for (const item of cart) {
+        const res = await stockOut({
+          productId: item.productId,
+          quantity: item.qty,
+          source: "scan",
+        });
+        totalHpp += res.totalHpp;
+        totalQty += item.qty;
+      }
+      setLastOut({ items: cart.length, qty: totalQty, hpp: totalHpp });
+      setCart([]);
       toast.success(
-        `${n} ${product.unit} dicatat keluar (FIFO) · HPP ${formatRupiah(res.totalHpp)}`,
+        `${cart.length} produk (${totalQty} unit) tercatat keluar · HPP ${formatRupiah(totalHpp)}`,
       );
     } catch (err) {
       toast.error(
@@ -172,6 +231,9 @@ export default function Scan() {
     }
   };
 
+  const totalQty = cart.reduce((s, i) => s + i.qty, 0);
+  const outOfStockItems = cart.filter((i) => i.stock <= 0);
+
   return (
     <div className="flex flex-col gap-6">
       <div>
@@ -179,13 +241,14 @@ export default function Scan() {
           Scan Barang Keluar
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Arahkan kamera ke barcode/QR produk — FIFO dipilih otomatis.
+          Pindai beberapa produk sekaligus — cocok untuk pesanan lebih dari
+          satu varian. QR berisi banyak kode juga didukung.
         </p>
         {today && (
           <p className="mt-2 text-xs font-medium text-muted-foreground">
             Keluar hari ini:{" "}
             <span className="font-bold text-foreground">{today.outQty}</span>{" "}
-            unit
+            unit · {today.outCount} transaksi
           </p>
         )}
       </div>
@@ -212,8 +275,9 @@ export default function Scan() {
                 <ScanLine className="size-4" />
                 Mulai Scan
               </Button>
-              <p className="text-xs text-white/60">
-                Butuh izin kamera · cocok untuk barcode &amp; QR
+              <p className="max-w-xs text-xs text-white/60">
+                Setiap scan langsung masuk keranjang — QR multi-produk
+                dipisah baris, koma, atau titik-koma
               </p>
             </div>
           )}
@@ -228,29 +292,29 @@ export default function Scan() {
             <Input
               value={manualCode}
               onChange={(e) => setManualCode(e.target.value)}
-              placeholder="…atau ketik kode produk (mis. KBL-001)"
+              placeholder="…atau ketik beberapa kode (mis. AZN-001, AZN-002)"
               className="h-10"
             />
             <Button type="submit" variant="secondary" className="gap-1.5">
               <Keyboard className="size-4" />
-              <span className="hidden sm:inline">Cari</span>
+              <span className="hidden sm:inline">Tambah</span>
             </Button>
           </form>
         </CardContent>
       </Card>
 
-      {/* Success card after stock-out */}
+      {/* Success card */}
       {lastOut && (
         <Card className="rounded-2xl border-emerald-500/30 bg-emerald-500/5 card-soft">
           <CardContent className="flex items-start gap-3 p-4">
             <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
             <div className="flex-1">
               <p className="text-sm font-semibold text-emerald-700 dark:text-emerald-400">
-                {lastOut.qty} {lastOut.unit} · {lastOut.label}
+                {lastOut.items} produk · {lastOut.qty} unit tercatat keluar
               </p>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Terinput ke rekap hari ini · HPP FIFO{" "}
-                {formatRupiah(lastOut.hpp)} · batch tertua dipakai dulu
+                Total HPP FIFO {formatRupiah(lastOut.hpp)} · terinput ke rekap
+                hari ini
               </p>
               <Button
                 size="sm"
@@ -265,188 +329,126 @@ export default function Scan() {
         </Card>
       )}
 
-      {/* Product not found */}
-      {scannedCode && product === null && (
-        <Card className="rounded-2xl border-destructive/30 bg-destructive/5 card-soft">
-          <CardContent className="flex items-start gap-3 p-4">
-            <PackageX className="mt-0.5 size-5 shrink-0 text-destructive" />
-            <div className="flex-1">
-              <p className="text-sm font-semibold text-destructive">
-                Produk tidak ditemukan
+      {/* Cart */}
+      <div>
+        <div className="mb-2 flex items-center justify-between">
+          <h2 className="flex items-center gap-2 text-base font-semibold tracking-tight">
+            <ShoppingCart className="size-4.5 text-primary" />
+            Keranjang Keluar
+            {cart.length > 0 && (
+              <Badge className="bg-primary/10 text-primary hover:bg-primary/10">
+                {cart.length} produk · {totalQty} unit
+              </Badge>
+            )}
+          </h2>
+          {cart.length > 0 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-8 text-xs text-muted-foreground"
+              onClick={() => setCart([])}
+            >
+              Kosongkan
+            </Button>
+          )}
+        </div>
+
+        {cart.length === 0 ? (
+          <Card className="rounded-2xl border-dashed border-border/70 card-soft">
+            <CardContent className="flex flex-col items-center gap-2 p-8 text-center">
+              <Layers className="size-6 text-muted-foreground" />
+              <p className="text-sm text-muted-foreground">
+                Keranjang masih kosong. Scan atau ketik kode produk untuk
+                mulai menambahkan.
               </p>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                Kode <span className="font-mono">{scannedCode}</span> belum
-                terdaftar. Daftarkan dulu di menu Stok → Tambah Produk.
+            </CardContent>
+          </Card>
+        ) : (
+          <>
+            <div className="flex flex-col gap-2">
+              {cart.map((item) => (
+                <Card
+                  key={item.productId}
+                  className="rounded-2xl border-border/70 card-soft"
+                >
+                  <CardContent className="flex flex-wrap items-center gap-3 p-3.5">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-semibold">
+                        {item.label}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        <span className="font-mono">{item.code}</span> · stok{" "}
+                        {item.stock} {item.unit}
+                        {item.qty > item.stock && (
+                          <span className="ml-1 font-semibold text-destructive">
+                            (melebihi stok!)
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        size="icon"
+                        variant="outline"
+                        className="size-8"
+                        aria-label="Kurangi"
+                        onClick={() => updateQty(item.productId, item.qty - 1)}
+                      >
+                        −
+                      </Button>
+                      <Input
+                        type="number"
+                        inputMode="numeric"
+                        min={1}
+                        value={item.qty}
+                        onChange={(e) =>
+                          updateQty(item.productId, parseInt(e.target.value, 10) || 1)
+                        }
+                        className="h-8 w-16 text-center text-sm font-semibold"
+                      />
+                      <Button
+                        size="icon"
+                        variant="outline"
+                        className="size-8"
+                        aria-label="Tambah"
+                        onClick={() => updateQty(item.productId, item.qty + 1)}
+                      >
+                        <Plus className="size-3.5" />
+                      </Button>
+                      <span className="w-10 text-xs text-muted-foreground">
+                        {item.unit}
+                      </span>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="size-8 text-muted-foreground"
+                        aria-label="Hapus dari keranjang"
+                        onClick={() => removeItem(item.productId)}
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
+                    </div>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+
+            {outOfStockItems.length > 0 && (
+              <p className="mt-2 flex items-center gap-1.5 text-xs text-destructive">
+                <AlertTriangle className="size-3.5" />
+                {outOfStockItems.length} produk stoknya habis — hapus dari
+                keranjang atau kurangi jumlahnya.
               </p>
-              <div className="mt-3 flex gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    closeResult();
-                    void startScanner();
-                  }}
-                >
-                  Scan Lagi
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => closeResult()}
-                >
-                  Tutup
-                </Button>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Product found → qty + confirm */}
-      {product && (
-        <Card className="rounded-2xl border-border/70 card-soft">
-          <CardContent className="p-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge className="bg-primary/10 text-primary hover:bg-primary/10">
-                    {product.code}
-                  </Badge>
-                  <Badge variant="outline">FIFO</Badge>
-                </div>
-                <p className="mt-2 text-base font-semibold leading-snug">
-                  {productLabel({
-                    name: product.name,
-                    color: product.color,
-                    size: product.size,
-                  })}
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  Stok: {product.stock} {product.unit}
-                  {product.avgHpp > 0 &&
-                    ` · HPP rata-rata ${formatRupiah(Math.round(product.avgHpp))}`}
-                </p>
-                {product.oldestBatchAt && (
-                  <p className="text-xs text-muted-foreground">
-                    Batch tertua masuk{" "}
-                    {new Date(product.oldestBatchAt).toLocaleDateString("id-ID")}{" "}
-                    — akan dipakai lebih dulu (FIFO).
-                  </p>
-                )}
-              </div>
-              <Button
-                size="icon"
-                variant="ghost"
-                aria-label="Tutup"
-                onClick={closeResult}
-              >
-                <X className="size-4" />
-              </Button>
-            </div>
-
-            <div className="mt-4 flex items-center gap-3 rounded-xl bg-muted/60 p-3">
-              <Layers className="size-5 shrink-0 text-primary" />
-              <div className="text-sm">
-                <p className="font-medium">Alokasi FIFO otomatis</p>
-                <p className="text-muted-foreground">
-                  Diambil dari batch dengan tanggal masuk paling lama
-                  {product.batchCount > 1
-                    ? ` (${product.batchCount} batch aktif)`
-                    : ""}
-                  .
-                </p>
-              </div>
-            </div>
-
-            {/* Kanal & ekspedisi (opsional) */}
-            <div className="mt-4 flex flex-col gap-2">
-              <span className="text-sm font-medium">Kanal penjualan (opsional)</span>
-              <div className="flex flex-wrap gap-1.5">
-                {PLATFORMS.map((pl) => (
-                  <button
-                    key={pl}
-                    type="button"
-                    onClick={() =>
-                      setPlatform((v) => (v === pl ? "" : pl))
-                    }
-                    className={
-                      "rounded-full border px-3 py-1 text-xs font-medium transition-colors " +
-                      (platform === pl
-                        ? "border-primary bg-primary text-primary-foreground"
-                        : "border-border bg-card text-muted-foreground hover:text-foreground")
-                    }
-                  >
-                    {pl}
-                  </button>
-                ))}
-              </div>
-              <span className="mt-1 text-sm font-medium">Ekspedisi (opsional)</span>
-              <div className="flex flex-wrap gap-1.5">
-                {EXPEDITIONS.map((ex) => (
-                  <button
-                    key={ex}
-                    type="button"
-                    onClick={() =>
-                      setExpedition((v) => (v === ex ? "" : ex))
-                    }
-                    className={
-                      "rounded-full border px-3 py-1 text-xs font-medium transition-colors " +
-                      (expedition === ex
-                        ? "border-primary bg-primary text-primary-foreground"
-                        : "border-border bg-card text-muted-foreground hover:text-foreground")
-                    }
-                  >
-                    {ex}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="mt-4 flex items-center gap-3">
-              <span className="w-16 text-sm font-medium">Jumlah</span>
-              <div className="flex flex-1 items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  aria-label="Kurangi"
-                  onClick={() =>
-                    setQty((v) =>
-                      String(Math.max(1, (parseInt(v, 10) || 1) - 1)),
-                    )
-                  }
-                >
-                  −
-                </Button>
-                <Input
-                  type="number"
-                  inputMode="numeric"
-                  min={1}
-                  value={qty}
-                  onChange={(e) => setQty(e.target.value)}
-                  className="text-center font-semibold"
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  aria-label="Tambah"
-                  onClick={() =>
-                    setQty((v) => String((parseInt(v, 10) || 0) + 1))
-                  }
-                >
-                  +
-                </Button>
-              </div>
-              <span className="w-10 text-sm text-muted-foreground">
-                {product.unit}
-              </span>
-            </div>
+            )}
 
             <Button
               className="mt-4 h-12 w-full gap-2 text-base font-semibold"
-              onClick={handleConfirm}
-              disabled={confirming || product.stock <= 0}
+              onClick={handleConfirmAll}
+              disabled={
+                confirming ||
+                cart.length === 0 ||
+                cart.some((i) => i.qty > i.stock || i.stock <= 0)
+              }
             >
               {confirming ? (
                 <>
@@ -456,18 +458,31 @@ export default function Scan() {
               ) : (
                 <>
                   <CheckCircle2 className="size-5" />
-                  Konfirmasi Barang Keluar
+                  Konfirmasi Semua ({cart.length} produk · {totalQty} unit)
                 </>
               )}
             </Button>
-            {product.stock <= 0 && (
-              <p className="mt-2 flex items-center gap-1.5 text-xs text-destructive">
-                <AlertTriangle className="size-3.5" />
-                Stok habis — tidak bisa mencatat barang keluar.
-              </p>
-            )}
-          </CardContent>
-        </Card>
+          </>
+        )}
+      </div>
+
+      {/* Produk tidak ditemukan (dari pending) ditangani via toast */}
+      {scanning && (
+        <Button
+          variant="outline"
+          onClick={() => void stopScanner()}
+          className="gap-2"
+        >
+          <X className="size-4" />
+          Hentikan Kamera
+        </Button>
+      )}
+      {!scanning && cart.length === 0 && (
+        <p className="flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
+          <PackageX className="size-3.5" />
+          Kode yang tidak terdaftar akan ditolak dengan pesan — pastikan produk
+          sudah dibuat di Pengaturan → Katalog.
+        </p>
       )}
     </div>
   );

@@ -15,6 +15,7 @@ import {
   Link2,
   PackageOpen,
   Plus,
+  RotateCcw,
   ScanLine,
   Settings,
   TrendingUp,
@@ -25,13 +26,15 @@ export default function Home() {
   const products = useQuery(api.warehouse.listProducts, {});
   const todayRange = useQuery(api.warehouse.todayRange, {});
   const recent = useQuery(api.warehouse.listMovements, { limit: 8 });
+  const settings = useQuery(api.settings.getAppSettings, {});
+  const threshold = settings?.lowStockThreshold ?? 5;
 
   const loading =
     products === undefined || todayRange === undefined || recent === undefined;
 
   const totalStock = products?.reduce((s, p) => s + p.stock, 0) ?? 0;
   const totalValue = products?.reduce((s, p) => s + p.stockValue, 0) ?? 0;
-  const lowStock = products?.filter((p) => p.stock <= 10) ?? [];
+  const lowStock = products?.filter((p) => p.stock <= threshold) ?? [];
 
   return (
     <div className="flex flex-col gap-6">
@@ -68,7 +71,7 @@ export default function Home() {
           </Button>
         </Link>
       </div>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-3 gap-3">
         <Link to="/dashboard/opname">
           <Button
             variant="outline"
@@ -76,6 +79,15 @@ export default function Home() {
           >
             <ClipboardCheck className="size-5 text-primary" />
             Stock Opname
+          </Button>
+        </Link>
+        <Link to="/dashboard/retur">
+          <Button
+            variant="outline"
+            className="h-14 w-full flex-col gap-1 rounded-2xl border-border bg-card text-xs font-semibold card-soft"
+          >
+            <RotateCcw className="size-5 text-primary" />
+            Retur Barang
           </Button>
         </Link>
         <Link to="/dashboard/admin">
@@ -161,7 +173,7 @@ export default function Home() {
         <Card className="rounded-2xl border-amber-500/30 bg-amber-500/5 card-soft">
           <CardContent className="p-4">
             <p className="text-sm font-semibold text-amber-700 dark:text-amber-400">
-              Stok menipis ({lowStock.length} varian ≤ 10 unit)
+              Stok menipis ({lowStock.length} varian ≤ {threshold} unit)
             </p>
             <div className="mt-2 flex flex-wrap gap-1.5">
               {lowStock.slice(0, 6).map((p) => (

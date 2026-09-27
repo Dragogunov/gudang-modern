@@ -36,6 +36,8 @@ type Movement = {
   totalHpp?: number;
   platform?: string;
   expedition?: string;
+  isReturn?: boolean;
+  returnReason?: string;
   allocations?: Array<{ batchId: string; quantity: number }>;
 };
 
@@ -151,6 +153,14 @@ export default function Riwayat() {
                         </p>
                         <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
                           {formatDateTime(m.movedAt)}
+                          {m.isReturn && (
+                            <Badge
+                              variant="outline"
+                              className="border-amber-500/40 px-1.5 py-0 text-[10px] font-semibold text-amber-700 dark:text-amber-400"
+                            >
+                              RETUR{m.returnReason ? ` · ${m.returnReason}` : ""}
+                            </Badge>
+                          )}
                           {m.reference && <span>· {m.reference}</span>}
                           {m.source === "scan" && <span>· via scan</span>}
                           {m.platform && (

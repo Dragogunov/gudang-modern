@@ -88,6 +88,9 @@ const schema = defineSchema(
       // Kanal & logistik (opsional, diisi saat barang keluar)
       platform: v.optional(v.string()), // mis. "Shopee", "WA", "Website"
       expedition: v.optional(v.string()), // mis. "JNE", "J&T", "Ambil Sendiri"
+      // Retur
+      isReturn: v.optional(v.boolean()), // penanda transaksi retur
+      returnReason: v.optional(v.string()), // alasan retur
       reference: v.optional(v.string()), // no. referensi / resi
       note: v.optional(v.string()),
       movedAt: v.number(), // tanggal transaksi (ms)
@@ -109,6 +112,7 @@ const schema = defineSchema(
       key: v.string(),
       platforms: v.optional(v.array(v.string())), // pilihan kanal penjualan
       expeditions: v.optional(v.array(v.string())), // pilihan ekspedisi
+      lowStockThreshold: v.optional(v.number()), // batas minimum stok per varian
     }).index("key", ["key"]),
 
     // Daftar supplier untuk barang masuk

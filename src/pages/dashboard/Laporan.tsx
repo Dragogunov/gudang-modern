@@ -1,4 +1,5 @@
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -18,6 +19,7 @@ import {
   Boxes,
   Coins,
   Crown,
+  Download,
   FileBarChart2,
   Layers,
   Lock,
@@ -28,6 +30,7 @@ import {
 import { useMemo, useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { Link } from "react-router";
+import { toast } from "sonner";
 
 type Movement = {
   _id: string;
@@ -72,6 +75,26 @@ export default function Laporan() {
     api.warehouse.listProducts,
     isSupervisor ? {} : "skip",
   );
+
+  const settings = useQuery(api.settings.getAppSettings, {});
+  const threshold = settings?.lowStockThreshold ?? 5;
+
+  const lowStockList = useMemo(() => {
+    return (products ?? [])
+      .filter((p) => p.stock <= threshold)
+      .sort((a, b) => a.stock - b.stock)
+      .map((p) => ({
+        productId: p._id,
+        name: [p.name, p.color, p.size]
+          .filter((x) => x && x !== "-")
+          .join(" · "),
+        code: p.code,
+        unit: p.unit,
+        stock: p.stock,
+        avgHpp: p.avgHpp,
+        stockValue: p.stockValue,
+      }));
+  }, [products, threshold]);
 
   const summary = useMemo(() => {
     const inQty = (movements ?? [])
@@ -181,20 +204,23 @@ export default function Laporan() {
         </Tabs>
       </div>
 
-      {/* Range filter */}
-      <Tabs value={rangeKey} onValueChange={setRangeKey}>
-        <TabsList className="h-10 w-full sm:w-auto">
-          {RANGES.map((r) => (
-            <TabsTrigger
-              key={r.key}
-              value={r.key}
-              className="flex-1 sm:flex-none"
-            >
-              {r.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
+      {/* Range filter + export */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Tabs value={rangeKey} onValueChange={setRangeKey}>
+          <TabsList className="h-10 w-full sm:w-auto">
+            {RANGES.map((r) => (
+              <TabsTrigger
+                key={r.key}
+                value={r.key}
+                className="flex-1 sm:flex-none"
+              >
+                {r.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+        <DailyExportButton products={products ?? []} />
+      </div>
 
       {tab === "laporan" ? (
         /* ------------------- TAB LAPORAN ------------------- */
@@ -306,6 +332,11 @@ export default function Laporan() {
               )}
             </div>
 
+            <LowStockSection
+              items={lowStockList}
+              threshold={threshold}
+            />
+
             <p className="text-center text-xs text-muted-foreground">
               Periode: {formatDate(range.start)} — {formatDate(Date.now())} (WIB)
             </p>
@@ -314,6 +345,105 @@ export default function Laporan() {
       ) : (
         /* ------------------- TAB ANALITIK ------------------- */
         <AnalyticsView days={RANGES.find((r) => r.key === rangeKey)?.days ?? 7} />
+      )}
+    </div>
+  );
+}
+
+/* ======================= Low Stock + Export ======================= */
+
+function LowStockSection({
+  items,
+  threshold,
+}: {
+  items: Array<{
+    productId: string;
+    name: string;
+    code: string;
+    unit: string;
+    stock: number;
+    avgHpp: number;
+    stockValue: number;
+  }>;
+  threshold: number;
+}) {
+  const [topN, setTopN] = useState<10 | 25 | 50>(10);
+  const shown = items.slice(0, topN);
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 text-base font-semibold tracking-tight">
+          <AlertTriangle className="size-4.5 text-amber-500" />
+          Stok menipis (≤ {threshold} unit)
+          <Badge
+            variant="outline"
+            className="border-amber-500/40 text-amber-700 dark:text-amber-400"
+          >
+            {items.length} varian
+          </Badge>
+        </h2>
+        <select
+          value={topN}
+          onChange={(e) => setTopN(Number(e.target.value) as 10 | 25 | 50)}
+          className="h-9 rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          aria-label="Jumlah baris ditampilkan"
+        >
+          <option value={10}>Tampilkan Top 10</option>
+          <option value={25}>Tampilkan Top 25</option>
+          <option value={50}>Tampilkan Top 50</option>
+        </select>
+      </div>
+
+      {items.length === 0 ? (
+        <Card className="rounded-2xl border-dashed border-border/70 card-soft">
+          <CardContent className="p-8 text-center text-sm text-muted-foreground">
+            Semua stok aman — tidak ada varian di bawah batas minimum.
+          </CardContent>
+        </Card>
+      ) : (
+        <Card className="rounded-2xl border-border/70 card-soft">
+          <CardContent className="p-0">
+            {shown.map((x, i) => (
+              <Link
+                key={x.productId}
+                to={`/dashboard/stok/${x.productId}`}
+                className="flex items-center gap-3 px-4 py-3 transition-colors not-last:border-b not-last:border-border/60 hover:bg-muted/40"
+              >
+                <span className="w-6 shrink-0 text-xs font-bold tabular-nums text-muted-foreground">
+                  {i + 1}.
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">{x.name}</p>
+                  <p className="text-xs text-muted-foreground">
+                    <span className="font-mono">{x.code}</span>
+                    {x.stock === 0
+                      ? " · HABIS"
+                      : x.avgHpp > 0
+                        ? ` · HPP ${formatRupiah(Math.round(x.avgHpp))}`
+                        : ""}
+                  </p>
+                </div>
+                <Badge
+                  variant="outline"
+                  className={
+                    x.stock === 0
+                      ? "border-destructive/40 text-destructive"
+                      : "border-amber-500/40 text-amber-700 dark:text-amber-400"
+                  }
+                >
+                  {x.stock} {x.unit}
+                </Badge>
+              </Link>
+            ))}
+            {items.length > shown.length && (
+              <p className="px-4 py-2.5 text-center text-xs text-muted-foreground">
+                +{items.length - shown.length} varian lain — perbesar dropdown
+                di atas untuk melihat lebih banyak.
+              </p>
+            )}
+          </CardContent>
+        </Card>
       )}
     </div>
   );
@@ -739,6 +869,94 @@ function MiniStat({
         </p>
       </CardContent>
     </Card>
+  );
+}
+
+function DailyExportButton({
+  products,
+}: {
+  products: Array<{
+    _id: Id<"products">;
+    code: string;
+    name: string;
+    color: string;
+    size: string;
+    unit: string;
+    stock: number;
+    batchCount: number;
+    avgHpp: number;
+    stockValue: number;
+  }>;
+}) {
+  const [exporting, setExporting] = useState(false);
+
+  const handleExport = () => {
+    setExporting(true);
+    try {
+      const today = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Jakarta",
+      }).format(Date.now());
+      const header = [
+        "Kode",
+        "Nama Produk",
+        "Warna",
+        "Size",
+        "Satuan",
+        "Stok Sistem",
+        "Jumlah Batch Aktif",
+        "HPP Rata-rata (Rp)",
+        "Nilai Persediaan (Rp)",
+        "Status",
+      ];
+      const rows = products.map((p) => [
+        p.code,
+        p.name,
+        p.color,
+        p.size,
+        p.unit,
+        String(p.stock),
+        String(p.batchCount),
+        String(Math.round(p.avgHpp)),
+        String(Math.round(p.stockValue)),
+        p.stock === 0 ? "Habis" : p.stock <= 5 ? "Menipis" : "Aman",
+      ]);
+      const csv = [header, ...rows]
+        .map((r) =>
+          r
+            .map((cell) => `"${String(cell).replace(/"/g, '""')}"`)
+            .join(";"),
+        )
+        .join("\r\n");
+      // BOM supaya Excel mengenali UTF-8
+      const blob = new Blob(["\uFEFF" + csv], {
+        type: "text/csv;charset=utf-8;",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `stok-harian-azane-${today}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast.success(`Laporan stok harian ${today} diekspor (${products.length} varian).`);
+    } catch {
+      toast.error("Gagal mengekspor laporan.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  return (
+    <Button
+      variant="outline"
+      onClick={handleExport}
+      disabled={exporting || products.length === 0}
+      className="gap-2"
+    >
+      <Download className="size-4" />
+      Ekspor Stok Harian
+    </Button>
   );
 }
 

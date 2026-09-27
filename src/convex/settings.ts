@@ -203,6 +203,7 @@ export const getAppSettings = query({
           "Instant",
           "Ambil Sendiri",
         ],
+      lowStockThreshold: row?.lowStockThreshold ?? 5,
     };
   },
 });
@@ -211,8 +212,9 @@ export const saveChannelOptions = mutation({
   args: {
     platforms: v.optional(v.array(v.string())),
     expeditions: v.optional(v.array(v.string())),
+    lowStockThreshold: v.optional(v.number()),
   },
-  handler: async (ctx, { platforms, expeditions }) => {
+  handler: async (ctx, { platforms, expeditions, lowStockThreshold }) => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
     const row = await ctx.db
@@ -230,12 +232,23 @@ export const saveChannelOptions = mutation({
         ...(expeditions !== undefined
           ? { expeditions: clean(expeditions) }
           : {}),
+        ...(lowStockThreshold !== undefined
+          ? {
+              lowStockThreshold:
+                Number.isFinite(lowStockThreshold) && lowStockThreshold >= 0
+                  ? Math.floor(lowStockThreshold)
+                  : 5,
+            }
+          : {}),
       });
     } else {
       await ctx.db.insert("appSettings", {
         key: "main",
         platforms: clean(platforms),
         expeditions: clean(expeditions),
+        ...(lowStockThreshold !== undefined
+          ? { lowStockThreshold: Math.floor(lowStockThreshold) }
+          : {}),
       });
     }
   },

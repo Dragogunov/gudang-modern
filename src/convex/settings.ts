@@ -1,0 +1,242 @@
+import { v } from "convex/values";
+import { getAuthUserId } from "@convex-dev/auth/server";
+import { query, mutation } from "./_generated/server";
+import { warehouseRoleValidator } from "./schema";
+
+/* ------------------------------ Profile ------------------------------ */
+
+/** Perbarui nama tampilan & email akun sendiri. */
+export const updateProfile = mutation({
+  args: { name: v.string(), email: v.optional(v.string()) },
+  handler: async (ctx, { name, email }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const trimmed = name.trim();
+    if (!trimmed) throw new Error("Nama tidak boleh kosong.");
+    await ctx.db.patch(userId, {
+      name: trimmed,
+      ...(email !== undefined ? { email: email.trim() || undefined } : {}),
+    });
+  },
+});
+
+/* ------------------------- PIN / Password ------------------------- */
+
+/** Cek apakah akun ini sudah punya PIN. */
+export const hasPin = query({
+  args: {},
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return false;
+    const user = await ctx.db.get(userId);
+    return Boolean(user?.pinHash);
+  },
+});
+
+/** Tetapkan PIN (di-set ulang kapan saja). */
+export const setPin = mutation({
+  args: { pin: v.string() },
+  handler: async (ctx, { pin }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    if (pin.length < 4) {
+      throw new Error("PIN minimal 4 karakter.");
+    }
+    const salt = crypto.randomUUID().replace(/-/g, "");
+    const hash = await hashPin(pin, salt);
+    await ctx.db.patch(userId, { pinHash: hash, pinSalt: salt });
+  },
+});
+
+/** Hapus PIN dari akun sendiri. */
+export const clearPin = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    await ctx.db.patch(userId, { pinHash: undefined, pinSalt: undefined });
+  },
+});
+
+/** Verifikasi PIN akun sendiri (dipakai sebelum aksi sensitif). */
+export const verifyPin = mutation({
+  args: { pin: v.string() },
+  handler: async (ctx, { pin }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) return false;
+    const user = await ctx.db.get(userId);
+    if (!user?.pinHash || !user.pinSalt) return false;
+    const hash = await hashPin(pin, user.pinSalt);
+    return hash === user.pinHash;
+  },
+});
+
+async function hashPin(pin: string, salt: string): Promise<string> {
+  const data = new TextEncoder().encode(`${salt}:${pin}`);
+  const key = await crypto.subtle.importKey(
+    "raw",
+    data,
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      // Kombinasi ini didukung semua runtime Convex.
+      hash: "SHA-256",
+      salt: new TextEncoder().encode(salt),
+      iterations: 100_000,
+    },
+    key,
+    256,
+  );
+  return Array.from(new Uint8Array(bits))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/* ------------------------------ Tim ------------------------------ */
+
+/** Ubah peran anggota tim — wajib konfirmasi PIN atasan. */
+export const setUserRoleWithPin = mutation({
+  args: {
+    userId: v.id("users"),
+    warehouseRole: warehouseRoleValidator,
+    pin: v.string(),
+  },
+  handler: async (ctx, { userId, warehouseRole, pin }) => {
+    const currentId = await getAuthUserId(ctx);
+    if (currentId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const current = await ctx.db.get(currentId);
+    if (current?.warehouseRole !== "supervisor") {
+      throw new Error("Hanya atasan yang dapat mengubah peran anggota tim.");
+    }
+    if (!current.pinHash || !current.pinSalt) {
+      throw new Error(
+        "Atasan belum menetapkan PIN. Atur dulu di menu Pengaturan → Akun.",
+      );
+    }
+    const hash = await hashPin(pin, current.pinSalt);
+    if (hash !== current.pinHash) {
+      throw new Error("PIN salah.");
+    }
+    await ctx.db.patch(userId, { warehouseRole });
+  },
+});
+
+/* ---------------------------- Suppliers ---------------------------- */
+
+export const listSuppliers = query({
+  args: {},
+  handler: async (ctx) => {
+    const rows = await ctx.db.query("suppliers").collect();
+    return rows
+      .filter((s) => !s.archived)
+      .sort((a, b) => a.name.localeCompare(b.name));
+  },
+});
+
+export const upsertSupplier = mutation({
+  args: {
+    id: v.optional(v.id("suppliers")),
+    name: v.string(),
+    phone: v.optional(v.string()),
+    note: v.optional(v.string()),
+  },
+  handler: async (ctx, { id, name, phone, note }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const trimmed = name.trim();
+    if (!trimmed) throw new Error("Nama supplier wajib diisi.");
+    if (id) {
+      await ctx.db.patch(id, {
+        name: trimmed,
+        phone: phone?.trim() || undefined,
+        note: note?.trim() || undefined,
+      });
+      return { id };
+    }
+    const newId = await ctx.db.insert("suppliers", {
+      name: trimmed,
+      phone: phone?.trim() || undefined,
+      note: note?.trim() || undefined,
+    });
+    return { id: newId };
+  },
+});
+
+export const archiveSupplier = mutation({
+  args: { id: v.id("suppliers") },
+  handler: async (ctx, { id }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    await ctx.db.patch(id, { archived: true });
+  },
+});
+
+/* ------------------- Pilihan platform & ekspedisi ------------------- */
+
+export const getAppSettings = query({
+  args: {},
+  handler: async (ctx) => {
+    const row = await ctx.db
+      .query("appSettings")
+      .withIndex("key", (q) => q.eq("key", "main"))
+      .unique();
+    return {
+      platforms:
+        row?.platforms ?? [
+          "Shopee",
+          "TikTok Shop",
+          "Tokopedia",
+          "Website",
+          "WA",
+          "Offline",
+        ],
+      expeditions:
+        row?.expeditions ?? [
+          "JNE",
+          "J&T",
+          "SiCepat",
+          "AnterAja",
+          "Instant",
+          "Ambil Sendiri",
+        ],
+    };
+  },
+});
+
+export const saveChannelOptions = mutation({
+  args: {
+    platforms: v.optional(v.array(v.string())),
+    expeditions: v.optional(v.array(v.string())),
+  },
+  handler: async (ctx, { platforms, expeditions }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const row = await ctx.db
+      .query("appSettings")
+      .withIndex("key", (q) => q.eq("key", "main"))
+      .unique();
+    const clean = (arr?: string[]) =>
+      arr
+        ?.map((s) => s.trim())
+        .filter(Boolean)
+        .filter((s, i, a) => a.indexOf(s) === i);
+    if (row) {
+      await ctx.db.patch(row._id, {
+        ...(platforms !== undefined ? { platforms: clean(platforms) } : {}),
+        ...(expeditions !== undefined
+          ? { expeditions: clean(expeditions) }
+          : {}),
+      });
+    } else {
+      await ctx.db.insert("appSettings", {
+        key: "main",
+        platforms: clean(platforms),
+        expeditions: clean(expeditions),
+      });
+    }
+  },
+});

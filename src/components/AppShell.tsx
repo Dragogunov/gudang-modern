@@ -21,6 +21,7 @@ import {
   Settings,
   UserCog,
   Warehouse,
+  ClipboardCheck,
 } from "lucide-react";
 import { useState } from "react";
 import { useMutation } from "convex/react";
@@ -31,6 +32,7 @@ const nav = [
   { to: "/dashboard", label: "Beranda", icon: LayoutDashboard, end: true },
   { to: "/dashboard/scan", label: "Scan", icon: ScanLine },
   { to: "/dashboard/stok", label: "Stok", icon: Package },
+  { to: "/dashboard/opname", label: "Opname", icon: ClipboardCheck },
   { to: "/dashboard/riwayat", label: "Riwayat", icon: ClipboardList },
   { to: "/dashboard/laporan", label: "Laporan", icon: FileBarChart2 },
 ];
@@ -86,7 +88,7 @@ export default function AppShell() {
           </Link>
 
           <div className="flex items-center gap-1">
-            <Link to="/dashboard/admin">
+            <Link to="/dashboard/admin" aria-label="Pengaturan">
               <Button
                 variant="ghost"
                 size="icon"
@@ -156,7 +158,7 @@ export default function AppShell() {
 
       {/* Bottom nav (mobile) */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-border/70 bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md sm:hidden">
-        <div className="mx-auto grid max-w-lg grid-cols-5">
+        <div className="mx-auto grid max-w-lg grid-cols-6">
           {nav.map((item) => (
             <NavLink
               key={item.to}

@@ -419,9 +419,10 @@ export const stockIn = mutation({
     quantity: v.number(),
     unitCost: v.optional(v.number()),
     receivedAt: v.optional(v.number()),
+    supplierId: v.optional(v.id("suppliers")),
     note: v.optional(v.string()),
   },
-  handler: async (ctx, { productId, quantity, unitCost, receivedAt, note }) => {
+  handler: async (ctx, { productId, quantity, unitCost, receivedAt, supplierId, note }) => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
     if (!Number.isFinite(quantity) || quantity <= 0) {
@@ -439,6 +440,7 @@ export const stockIn = mutation({
       initialQuantity: quantity,
       unitCost: unitCost ?? undefined,
       receivedAt: receivedAt ?? now,
+      supplierId: supplierId ?? undefined,
       note: note?.trim() || undefined,
       createdBy: userId,
     });

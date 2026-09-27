@@ -42,6 +42,8 @@ const schema = defineSchema(
 
       role: v.optional(roleValidator), // role of the user. do not remove
       warehouseRole: v.optional(warehouseRoleValidator), // pegawai / atasan
+      pinHash: v.optional(v.string()), // hash password/PIN konfirmasi aksi sensitif
+      pinSalt: v.optional(v.string()),
     }).index("email", ["email"]), // index for the email. do not remove or modify
 
     // Katalog produk. Kode ini adalah isi barcode/QR dari dashboard cetak resi.
@@ -66,6 +68,7 @@ const schema = defineSchema(
       quantity: v.number(), // sisa stok di batch ini
       initialQuantity: v.number(), // jumlah saat barang masuk
       unitCost: v.optional(v.number()), // HPP per unit pada batch ini
+      supplierId: v.optional(v.id("suppliers")),
       receivedAt: v.number(), // tanggal masuk (ms)
       note: v.optional(v.string()),
       createdBy: v.optional(v.id("users")),
@@ -90,10 +93,50 @@ const schema = defineSchema(
       movedAt: v.number(), // tanggal transaksi (ms)
       createdBy: v.optional(v.id("users")),
       createdByName: v.optional(v.string()),
-      source: v.optional(v.union(v.literal("manual"), v.literal("scan"))),
+      source: v.optional(
+        v.union(
+          v.literal("manual"),
+          v.literal("scan"),
+          v.literal("opname"),
+        ),
+      ),
     })
       .index("by_product", ["productId", "movedAt"])
       .index("by_date", ["movedAt"]),
+
+    // Pengaturan aplikasi (satu dokumen, key "main")
+    appSettings: defineTable({
+      key: v.string(),
+      platforms: v.optional(v.array(v.string())), // pilihan kanal penjualan
+      expeditions: v.optional(v.array(v.string())), // pilihan ekspedisi
+    }).index("key", ["key"]),
+
+    // Daftar supplier untuk barang masuk
+    suppliers: defineTable({
+      name: v.string(),
+      phone: v.optional(v.string()),
+      note: v.optional(v.string()),
+      archived: v.optional(v.boolean()),
+    }),
+
+    // Stock opname: perbandingan stok sistem vs fisik
+    stockOpnames: defineTable({
+      productId: v.id("products"),
+      systemQty: v.number(), // stok sistem saat mulai opname
+      countedQty: v.optional(v.number()), // hasil hitung fisik
+      status: v.union(
+        v.literal("draft"),
+        v.literal("submitted"),
+        v.literal("applied"),
+        v.literal("cancelled"),
+      ),
+      note: v.optional(v.string()),
+      startedByName: v.optional(v.string()),
+      countedByName: v.optional(v.string()),
+      countedAt: v.optional(v.number()),
+      appliedByName: v.optional(v.string()),
+      appliedAt: v.optional(v.number()),
+    }).index("by_status", ["status"]),
   },
   {
     schemaValidation: false,

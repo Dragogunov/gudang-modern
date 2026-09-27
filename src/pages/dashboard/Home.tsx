@@ -10,11 +10,13 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Boxes,
+  ClipboardCheck,
   Coins,
   Link2,
   PackageOpen,
   Plus,
   ScanLine,
+  Settings,
   TrendingUp,
 } from "lucide-react";
 import { Link } from "react-router";
@@ -63,6 +65,26 @@ export default function Home() {
           >
             <Boxes className="size-6 text-primary" />
             Kelola Stok
+          </Button>
+        </Link>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <Link to="/dashboard/opname">
+          <Button
+            variant="outline"
+            className="h-14 w-full flex-col gap-1 rounded-2xl border-border bg-card text-xs font-semibold card-soft"
+          >
+            <ClipboardCheck className="size-5 text-primary" />
+            Stock Opname
+          </Button>
+        </Link>
+        <Link to="/dashboard/admin">
+          <Button
+            variant="outline"
+            className="h-14 w-full flex-col gap-1 rounded-2xl border-border bg-card text-xs font-semibold card-soft"
+          >
+            <Settings className="size-5 text-primary" />
+            Pengaturan
           </Button>
         </Link>
       </div>

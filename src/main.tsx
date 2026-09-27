@@ -20,6 +20,7 @@ const DetailPage = lazy(() => import("./pages/dashboard/Detail.tsx"));
 const RiwayatPage = lazy(() => import("./pages/dashboard/Riwayat.tsx"));
 const LaporanPage = lazy(() => import("./pages/dashboard/Laporan.tsx"));
 const AdminPage = lazy(() => import("./pages/dashboard/Admin.tsx"));
+const OpnamePage = lazy(() => import("./pages/dashboard/Opname.tsx"));
 const NotFound = lazy(() => import("./pages/NotFound.tsx"));
 
 // Simple loading fallback for route transitions
@@ -144,6 +145,7 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="stok" element={<StokPage />} />
                 <Route path="stok/:productId" element={<DetailPage />} />
                 <Route path="riwayat" element={<RiwayatPage />} />
+                <Route path="opname" element={<OpnamePage />} />
                 <Route path="laporan" element={<LaporanPage />} />
                 <Route path="admin" element={<AdminPage />} />
               </Route>

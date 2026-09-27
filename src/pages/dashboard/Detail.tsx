@@ -568,10 +568,12 @@ function StockInDialog({
       Date.now(),
     ),
   );
+  const [supplierId, setSupplierId] = useState<string>("");
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
 
   const stockIn = useMutation(api.warehouse.stockIn);
+  const suppliers = useQuery(api.settings.listSuppliers, {});
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -588,6 +590,7 @@ function StockInDialog({
         quantity: n,
         unitCost: cost ? Number(cost) : undefined,
         receivedAt,
+        supplierId: supplierId ? (supplierId as Id<"suppliers">) : undefined,
         note: note || undefined,
       });
       toast.success(`${n} ${unit} masuk — batch FIFO baru dibuat.`);
@@ -632,17 +635,35 @@ function StockInDialog({
               />
             </div>
           </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="di-cost">HPP per unit (Rp)</Label>
-            <Input
-              id="di-cost"
-              type="number"
-              inputMode="numeric"
-              min={0}
-              value={cost}
-              onChange={(e) => setCost(e.target.value)}
-              placeholder="mis. 85000"
-            />
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-1.5">
+              <Label htmlFor="di-cost">HPP per unit (Rp)</Label>
+              <Input
+                id="di-cost"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                value={cost}
+                onChange={(e) => setCost(e.target.value)}
+                placeholder="mis. 85000"
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="di-sup">Supplier</Label>
+              <select
+                id="di-sup"
+                value={supplierId}
+                onChange={(e) => setSupplierId(e.target.value)}
+                className="h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <option value="">— pilih (opsional) —</option>
+                {(suppliers ?? []).map((s) => (
+                  <option key={s._id} value={s._id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
           <div className="grid gap-1.5">
             <Label htmlFor="di-note">Catatan (opsional)</Label>
@@ -689,8 +710,9 @@ function StockOutDialog({
 
   const stockOut = useMutation(api.warehouse.stockOut);
 
-  const PLATFORMS = ["Shopee", "TikTok Shop", "Tokopedia", "Website", "WA", "Offline"];
-  const EXPEDITIONS = ["JNE", "J&T", "SiCepat", "AnterAja", "Instant", "Ambil Sendiri"];
+  const platformSettings = useQuery(api.settings.getAppSettings, {});
+  const PLATFORMS = platformSettings?.platforms ?? [];
+  const EXPEDITIONS = platformSettings?.expeditions ?? [];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

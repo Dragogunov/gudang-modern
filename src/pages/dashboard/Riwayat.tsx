@@ -32,7 +32,7 @@ type Movement = {
   reference?: string;
   note?: string;
   createdByName?: string;
-  source?: "manual" | "scan";
+  source?: "manual" | "scan" | "opname";
   totalHpp?: number;
   platform?: string;
   expedition?: string;

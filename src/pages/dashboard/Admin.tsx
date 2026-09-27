@@ -22,16 +22,20 @@ import {
   Boxes,
   Crown,
   DatabaseZap,
+  KeyRound,
   Loader2,
   PackagePlus,
   Pencil,
+  Plus,
   Search,
-  Shield,
+  Store,
+  Truck,
+  UserRound,
   Users,
+  X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
-import { Link } from "react-router";
 import { toast } from "sonner";
 
 type ProductRow = {
@@ -50,7 +54,9 @@ type ProductRow = {
 export default function Admin() {
   const { user, isLoading } = useAuth();
   const isSupervisor = user?.warehouseRole === "supervisor";
-  const [tab, setTab] = useState<"katalog" | "tim">("katalog");
+  const [tab, setTab] = useState<
+    "akun" | "tim" | "kanal" | "supplier" | "katalog"
+  >("akun");
 
   if (isLoading) {
     return (
@@ -61,85 +67,714 @@ export default function Admin() {
     );
   }
 
-  if (!isSupervisor) {
-    return (
-      <div className="flex flex-col gap-5">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
-            Pengaturan
-          </h1>
-        </div>
-        <Card className="rounded-2xl border-border/70 card-soft">
-          <CardContent className="flex flex-col items-center gap-3 p-10 text-center">
-            <div className="flex size-12 items-center justify-center rounded-full bg-muted">
-              <Shield className="size-5 text-muted-foreground" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold">Khusus atasan</p>
-              <p className="mt-1 max-w-sm text-sm text-muted-foreground">
-                Area ini untuk mengelola katalog, data, dan peran anggota tim.
-                Minta atasan Anda mengaktifkan mode atasan pada akun Anda, atau
-                pilih “Atasan” di menu profil.
-              </p>
-            </div>
-            <Link to="/dashboard">
-              <Button size="sm" variant="outline">
-                Kembali ke Beranda
-              </Button>
-            </Link>
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
-
   return (
     <div className="flex flex-col gap-5">
       <div>
         <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight sm:text-3xl">
           Pengaturan
-          <Badge className="bg-primary/10 text-primary hover:bg-primary/10">
-            <Crown className="size-3" />
-            Admin
-          </Badge>
+          {isSupervisor && (
+            <Badge className="bg-primary/10 text-primary hover:bg-primary/10">
+              <Crown className="size-3" />
+              Admin
+            </Badge>
+          )}
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Kelola katalog produk, data awal, dan peran anggota tim — semua dari
-          satu tempat.
+          Kelola akun, akses tim, pilihan ekspedisi, supplier, dan katalog —
+          semuanya dari satu tempat.
         </p>
       </div>
 
-      <Tabs value={tab} onValueChange={(v) => setTab(v as "katalog" | "tim")}>
-        <TabsList className="h-10 w-full sm:w-auto">
-          <TabsTrigger value="katalog" className="flex-1 gap-1.5 sm:flex-none">
-            <Boxes className="size-4" />
-            Katalog
+      <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)}>
+        <TabsList className="h-auto w-full flex-wrap justify-start sm:w-auto">
+          <TabsTrigger value="akun" className="gap-1.5">
+            <UserRound className="size-4" />
+            Akun
           </TabsTrigger>
-          <TabsTrigger value="tim" className="flex-1 gap-1.5 sm:flex-none">
+          <TabsTrigger value="tim" className="gap-1.5">
             <Users className="size-4" />
             Tim
           </TabsTrigger>
+          <TabsTrigger value="kanal" className="gap-1.5">
+            <Truck className="size-4" />
+            Kanal &amp; Ekspedisi
+          </TabsTrigger>
+          <TabsTrigger value="supplier" className="gap-1.5">
+            <Store className="size-4" />
+            Supplier
+          </TabsTrigger>
+          {isSupervisor && (
+            <TabsTrigger value="katalog" className="gap-1.5">
+              <Boxes className="size-4" />
+              Katalog
+            </TabsTrigger>
+          )}
         </TabsList>
       </Tabs>
 
-      {tab === "katalog" ? <CatalogManager /> : <TeamManager />}
+      {tab === "akun" && <AccountTab />}
+      {tab === "tim" && <TeamTab />}
+      {tab === "kanal" && <ChannelTab />}
+      {tab === "supplier" && <SupplierTab />}
+      {tab === "katalog" && isSupervisor && <CatalogManager />}
     </div>
   );
 }
 
-/* ------------------------- Catalog manager ------------------------- */
+/* ============================== Akun ============================== */
+
+function AccountTab() {
+  const { user } = useAuth();
+  const hasPin = useQuery(api.settings.hasPin, {});
+  const updateProfile = useMutation(api.settings.updateProfile);
+  const setPin = useMutation(api.settings.setPin);
+  const clearPin = useMutation(api.settings.clearPin);
+  const verifyPin = useMutation(api.settings.verifyPin);
+
+  const [name, setName] = useState(user?.name ?? "");
+  const [email, setEmail] = useState(user?.email ?? "");
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  const [currentPin, setCurrentPin] = useState("");
+  const [newPin, setNewPin] = useState("");
+  const [newPin2, setNewPin2] = useState("");
+  const [savingPin, setSavingPin] = useState(false);
+
+  const handleSaveProfile = async () => {
+    setSavingProfile(true);
+    try {
+      await updateProfile({ name, email: email || undefined });
+      toast.success("Profil tersimpan.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menyimpan.");
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleSavePin = async () => {
+    if (newPin.length < 4) {
+      toast.error("PIN minimal 4 karakter.");
+      return;
+    }
+    if (newPin !== newPin2) {
+      toast.error("Konfirmasi PIN tidak sama.");
+      return;
+    }
+    setSavingPin(true);
+    try {
+      if (hasPin) {
+        const ok = await verifyPin({ pin: currentPin });
+        if (!ok) {
+          toast.error("PIN saat ini salah.");
+          setSavingPin(false);
+          return;
+        }
+      }
+      await setPin({ pin: newPin });
+      toast.success("PIN tersimpan.");
+      setCurrentPin("");
+      setNewPin("");
+      setNewPin2("");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menyimpan PIN.");
+    } finally {
+      setSavingPin(false);
+    }
+  };
+
+  const handleClearPin = async () => {
+    try {
+      await clearPin({});
+      toast.success("PIN dihapus.");
+    } catch {
+      toast.error("Gagal menghapus PIN.");
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      <Card className="rounded-2xl border-border/70 card-soft">
+        <CardContent className="p-4">
+          <p className="text-sm font-semibold">Nama akun</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Nama ini tampil di riwayat transaksi sebagai petugas yang
+            mencatat.
+          </p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-1.5">
+              <Label htmlFor="acc-name">Nama tampilan</Label>
+              <Input
+                id="acc-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="mis. Budi Santoso"
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="acc-email">Email</Label>
+              <Input
+                id="acc-email"
+                value={email}
+                disabled
+                className="opacity-70"
+              />
+            </div>
+          </div>
+          <Button
+            className="mt-3 gap-2"
+            onClick={handleSaveProfile}
+            disabled={savingProfile || !name.trim()}
+          >
+            {savingProfile && <Loader2 className="size-4 animate-spin" />}
+            Simpan Profil
+          </Button>
+        </CardContent>
+      </Card>
+
+      <Card className="rounded-2xl border-border/70 card-soft">
+        <CardContent className="p-4">
+          <p className="flex items-center gap-1.5 text-sm font-semibold">
+            <KeyRound className="size-4 text-primary" />
+            Password / PIN konfirmasi
+          </p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Dipakai untuk mengonfirmasi aksi sensitif: mengubah peran anggota
+            tim dan menyetujui penyesuaian stock opname. PIN disimpan sebagai
+            hash dan tidak bisa dibaca siapa pun.
+          </p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+            {hasPin && (
+              <div className="grid gap-1.5">
+                <Label htmlFor="pin-now">PIN saat ini</Label>
+                <Input
+                  id="pin-now"
+                  type="password"
+                  inputMode="numeric"
+                  value={currentPin}
+                  onChange={(e) => setCurrentPin(e.target.value)}
+                />
+              </div>
+            )}
+            <div className="grid gap-1.5">
+              <Label htmlFor="pin-new">PIN baru</Label>
+              <Input
+                id="pin-new"
+                type="password"
+                inputMode="numeric"
+                value={newPin}
+                onChange={(e) => setNewPin(e.target.value)}
+                placeholder="min. 4 karakter"
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="pin-new2">Ulangi PIN baru</Label>
+              <Input
+                id="pin-new2"
+                type="password"
+                inputMode="numeric"
+                value={newPin2}
+                onChange={(e) => setNewPin2(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button
+              className="gap-2"
+              onClick={handleSavePin}
+              disabled={savingPin || !newPin}
+            >
+              {savingPin && <Loader2 className="size-4 animate-spin" />}
+              {hasPin ? "Ganti PIN" : "Simpan PIN"}
+            </Button>
+            {hasPin && (
+              <Button variant="ghost" onClick={handleClearPin}>
+                Hapus PIN
+              </Button>
+            )}
+          </div>
+          {!hasPin && (
+            <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
+              Anda belum punya PIN. Atasan wajib punya PIN untuk bisa
+              menyetujui perubahan peran dan stock opname.
+            </p>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+/* ============================== Tim ============================== */
+
+function TeamTab() {
+  const team = useQuery(api.warehouse.listTeam, {});
+  const setUserRoleWithPin = useMutation(api.settings.setUserRoleWithPin);
+  const { user } = useAuth();
+
+  const [pinDialog, setPinDialog] = useState<{
+    userId: Id<"users">;
+    userName: string;
+    role: "staff" | "supervisor";
+  } | null>(null);
+  const [pin, setPin] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const handleRoleChange = async () => {
+    if (!pinDialog) return;
+    setSaving(true);
+    try {
+      await setUserRoleWithPin({
+        userId: pinDialog.userId,
+        warehouseRole: pinDialog.role,
+        pin,
+      });
+      toast.success(
+        pinDialog.role === "supervisor"
+          ? `${pinDialog.userName} sekarang atasan.`
+          : `${pinDialog.userName} sekarang pegawai.`,
+      );
+      setPinDialog(null);
+      setPin("");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Gagal mengubah peran.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="px-1 text-sm text-muted-foreground">
+        Pegawai dapat menginput stok dan memindai barang keluar. Atasan
+        mendapat akses laporan, analitik, dan persetujuan penyesuaian stok.
+        Perubahan peran wajib dikonfirmasi dengan PIN atasan.
+      </p>
+      {team === undefined ? (
+        <div className="flex flex-col gap-3">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <Skeleton key={i} className="h-16 rounded-2xl" />
+          ))}
+        </div>
+      ) : (
+        <Card className="rounded-2xl border-border/70 card-soft">
+          <CardContent className="divide-y divide-border/60 p-0">
+            {team.map((u) => (
+              <div key={u._id} className="flex items-center gap-3 px-4 py-3">
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+                  <Users className="size-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">
+                    {u.name || u.email || "Pengguna tanpa nama"}
+                    {u.isAnonymous && (
+                      <span className="text-muted-foreground"> (tamu)</span>
+                    )}
+                  </p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {u.email || "—"}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1 rounded-lg border border-border/70 p-0.5">
+                  {(["staff", "supervisor"] as const).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      disabled={u._id === user?._id}
+                      className={
+                        "rounded-md px-2.5 py-1 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 " +
+                        (u.warehouseRole === r
+                          ? "bg-primary text-primary-foreground"
+                          : "text-muted-foreground hover:text-foreground")
+                      }
+                      onClick={() =>
+                        setPinDialog({
+                          userId: u._id,
+                          userName: u.name || u.email || "anggota ini",
+                          role: r,
+                        })
+                      }
+                    >
+                      {r === "staff" ? "Pegawai" : "Atasan"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      <Dialog
+        open={pinDialog !== null}
+        onOpenChange={(o) => !o && setPinDialog(null)}
+      >
+        <DialogContent className="rounded-2xl sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Konfirmasi dengan PIN</DialogTitle>
+            <DialogDescription>
+              Ubah peran {pinDialog?.userName} menjadi{" "}
+              {pinDialog?.role === "supervisor" ? "atasan" : "pegawai"}?
+              Masukkan PIN atasan untuk melanjutkan.
+            </DialogDescription>
+          </DialogHeader>
+          <Input
+            type="password"
+            inputMode="numeric"
+            value={pin}
+            onChange={(e) => setPin(e.target.value)}
+            placeholder="PIN atasan"
+            autoFocus
+          />
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setPinDialog(null)}>
+              Batal
+            </Button>
+            <Button
+              onClick={handleRoleChange}
+              disabled={saving || !pin}
+              className="gap-2"
+            >
+              {saving && <Loader2 className="size-4 animate-spin" />}
+              Konfirmasi
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+/* ========================= Kanal & Ekspedisi ========================= */
+
+function ChannelTab() {
+  const settings = useQuery(api.settings.getAppSettings, {});
+  const saveChannelOptions = useMutation(api.settings.saveChannelOptions);
+  const [platforms, setPlatforms] = useState<string[] | null>(null);
+  const [expeditions, setExpeditions] = useState<string[] | null>(null);
+  const [newPlatform, setNewPlatform] = useState("");
+  const [newExpedition, setNewExpedition] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const p = platforms ?? settings?.platforms ?? [];
+  const e = expeditions ?? settings?.expeditions ?? [];
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await saveChannelOptions({ platforms: p, expeditions: e });
+      toast.success("Pilihan kanal & ekspedisi tersimpan.");
+      setPlatforms(null);
+      setExpeditions(null);
+    } catch {
+      toast.error("Gagal menyimpan.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="px-1 text-sm text-muted-foreground">
+        Daftar ini menjadi pilihan chip saat mencatat barang keluar via scan
+        maupun manual.
+      </p>
+
+      <ChipListEditor
+        title="Platform / kanal penjualan"
+        icon={<Store className="size-4 text-primary" />}
+        items={p}
+        onChange={setPlatforms}
+        newValue={newPlatform}
+        onNewValue={setNewPlatform}
+        placeholder="mis. Lazada"
+      />
+      <ChipListEditor
+        title="Ekspedisi"
+        icon={<Truck className="size-4 text-primary" />}
+        items={e}
+        onChange={setExpeditions}
+        newValue={newExpedition}
+        onNewValue={setNewExpedition}
+        placeholder="mis. Ninja Van"
+      />
+
+      <Button onClick={save} disabled={saving} className="self-start gap-2">
+        {saving && <Loader2 className="size-4 animate-spin" />}
+        Simpan Pilihan
+      </Button>
+    </div>
+  );
+}
+
+function ChipListEditor({
+  title,
+  icon,
+  items,
+  onChange,
+  newValue,
+  onNewValue,
+  placeholder,
+}: {
+  title: string;
+  icon: React.ReactNode;
+  items: string[];
+  onChange: (items: string[]) => void;
+  newValue: string;
+  onNewValue: (v: string) => void;
+  placeholder?: string;
+}) {
+  const add = () => {
+    const v = newValue.trim();
+    if (!v || items.includes(v)) return;
+    onChange([...items, v]);
+    onNewValue("");
+  };
+
+  return (
+    <Card className="rounded-2xl border-border/70 card-soft">
+      <CardContent className="p-4">
+        <p className="flex items-center gap-1.5 text-sm font-semibold">
+          {icon}
+          {title}
+        </p>
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {items.map((item) => (
+            <span
+              key={item}
+              className="inline-flex items-center gap-1 rounded-full border border-border bg-accent px-3 py-1 text-xs font-medium text-accent-foreground"
+            >
+              {item}
+              <button
+                type="button"
+                aria-label={`Hapus ${item}`}
+                onClick={() => onChange(items.filter((x) => x !== item))}
+                className="text-muted-foreground hover:text-destructive"
+              >
+                <X className="size-3" />
+              </button>
+            </span>
+          ))}
+          {items.length === 0 && (
+            <span className="text-sm text-muted-foreground">Kosong.</span>
+          )}
+        </div>
+        <div className="mt-3 flex gap-2">
+          <Input
+            value={newValue}
+            onChange={(e) => onNewValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                add();
+              }
+            }}
+            placeholder={placeholder ?? "Tambah baru…"}
+          />
+          <Button variant="outline" onClick={add} className="gap-1.5">
+            <Plus className="size-4" />
+            Tambah
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+/* ============================ Supplier ============================ */
+
+function SupplierTab() {
+  const suppliers = useQuery(api.settings.listSuppliers, {});
+  const upsertSupplier = useMutation(api.settings.upsertSupplier);
+  const archiveSupplier = useMutation(api.settings.archiveSupplier);
+
+  const [open, setOpen] = useState(false);
+  const [editId, setEditId] = useState<Id<"suppliers"> | null>(null);
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const openNew = () => {
+    setEditId(null);
+    setName("");
+    setPhone("");
+    setNote("");
+    setOpen(true);
+  };
+
+  const openEdit = (s: {
+    _id: Id<"suppliers">;
+    name: string;
+    phone?: string;
+    note?: string;
+  }) => {
+    setEditId(s._id);
+    setName(s.name);
+    setPhone(s.phone ?? "");
+    setNote(s.note ?? "");
+    setOpen(true);
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await upsertSupplier({
+        id: editId ?? undefined,
+        name,
+        phone: phone || undefined,
+        note: note || undefined,
+      });
+      toast.success(
+        editId ? "Supplier diperbarui." : "Supplier ditambahkan.",
+      );
+      setOpen(false);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menyimpan.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex items-center justify-between">
+        <p className="text-sm text-muted-foreground">
+          Supplier bisa dipilih saat mencatat barang masuk.
+        </p>
+        <Button onClick={openNew} className="gap-1.5">
+          <Plus className="size-4" />
+          Tambah Supplier
+        </Button>
+      </div>
+
+      {suppliers === undefined ? (
+        <div className="flex flex-col gap-3">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <Skeleton key={i} className="h-16 rounded-2xl" />
+          ))}
+        </div>
+      ) : suppliers.length === 0 ? (
+        <Card className="rounded-2xl border-dashed border-border/70 card-soft">
+          <CardContent className="p-10 text-center text-sm text-muted-foreground">
+            Belum ada supplier.
+          </CardContent>
+        </Card>
+      ) : (
+        <Card className="rounded-2xl border-border/70 card-soft">
+          <CardContent className="divide-y divide-border/60 p-0">
+            {suppliers.map((s) => (
+              <div key={s._id} className="flex items-center gap-3 px-4 py-3">
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+                  <Store className="size-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">{s.name}</p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {[s.phone, s.note].filter(Boolean).join(" · ") || "—"}
+                  </p>
+                </div>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label="Ubah supplier"
+                  className="size-8"
+                  onClick={() => openEdit(s)}
+                >
+                  <Pencil className="size-3.5" />
+                </Button>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label="Arsipkan supplier"
+                  className="size-8 text-muted-foreground"
+                  onClick={async () => {
+                    try {
+                      await archiveSupplier({ id: s._id });
+                      toast.success("Supplier diarsipkan.");
+                    } catch {
+                      toast.error("Gagal mengarsipkan.");
+                    }
+                  }}
+                >
+                  <Archive className="size-3.5" />
+                </Button>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      <Dialog open={open} onOpenChange={(o) => !o && setOpen(false)}>
+        <DialogContent className="rounded-2xl sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>
+              {editId ? "Ubah Supplier" : "Tambah Supplier"}
+            </DialogTitle>
+            <DialogDescription>
+              Nama supplier akan muncul di dropdown barang masuk.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-3">
+            <div className="grid gap-1.5">
+              <Label htmlFor="sup-name">Nama supplier *</Label>
+              <Input
+                id="sup-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="mis. CV Sumber Tekstil"
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="sup-phone">Kontak (opsional)</Label>
+              <Input
+                id="sup-phone"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="mis. 0812-3456-7890"
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="sup-note">Catatan (opsional)</Label>
+              <Input
+                id="sup-note"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="mis. termin 30 hari"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setOpen(false)}>
+              Batal
+            </Button>
+            <Button
+              onClick={handleSave}
+              disabled={saving || !name.trim()}
+              className="gap-2"
+            >
+              {saving && <Loader2 className="size-4 animate-spin" />}
+              Simpan
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+/* ====================== Katalog (supervisor) ====================== */
 
 function CatalogManager() {
   const [search, setSearch] = useState("");
   const [addOpen, setAddOpen] = useState(false);
   const [editFor, setEditFor] = useState<ProductRow | null>(null);
-  const [showArchived, setShowArchived] = useState(false);
   const [seeding, setSeeding] = useState(false);
 
   const products = useQuery(api.warehouse.listProducts, {});
-  const upsertProduct = useMutation(api.warehouse.upsertProduct);
   const archiveProduct = useMutation(api.warehouse.archiveProduct);
-  const restoreProduct = useMutation(api.warehouse.restoreProduct);
   const seedDemoData = useMutation(api.warehouse.seedDemoData);
 
   const filtered = useMemo(() => {
@@ -208,15 +843,6 @@ function CatalogManager() {
             {formatRupiah(totalValue)}
           </span>
         </p>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-8 text-xs"
-          onClick={() => setShowArchived((v) => !v)}
-        >
-          <Archive className="size-3.5" />
-          {showArchived ? "Sembunyikan arsip" : "Tampilkan arsip"}
-        </Button>
       </div>
 
       {products === undefined ? (
@@ -238,7 +864,10 @@ function CatalogManager() {
       ) : (
         <div className="flex flex-col gap-2">
           {filtered.map((p) => (
-            <Card key={p._id} className="rounded-2xl border-border/70 card-soft">
+            <Card
+              key={p._id}
+              className="rounded-2xl border-border/70 card-soft"
+            >
               <CardContent className="flex flex-wrap items-center gap-3 p-4">
                 <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
                   <Boxes className="size-5" />
@@ -269,15 +898,6 @@ function CatalogManager() {
                   <Button
                     size="icon"
                     variant="ghost"
-                    aria-label="Ubah produk"
-                    className="size-8"
-                    onClick={() => setEditFor(p)}
-                  >
-                    <Pencil className="size-3.5" />
-                  </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
                     aria-label="Arsipkan produk"
                     className="size-8 text-muted-foreground"
                     onClick={async () => {
@@ -299,122 +919,26 @@ function CatalogManager() {
       )}
 
       <ProductFormDialog open={addOpen} onClose={() => setAddOpen(false)} />
-      {editFor && (
-        <ProductFormDialog
-          open
-          existing={editFor}
-          onClose={() => setEditFor(null)}
-        />
-      )}
-      {/* Archived list hint */}
-      {showArchived && (
-        <p className="px-1 text-xs text-muted-foreground">
-          Produk yang diarsipkan tidak muncul di daftar stok dan tidak bisa
-          discan. Hubungi pengembang untuk mengaktifkannya kembali.
-        </p>
-      )}
     </div>
   );
 }
 
-/* ------------------------- Team manager ------------------------- */
-
-function TeamManager() {
-  const team = useQuery(api.warehouse.listTeam, {});
-  const setUserRole = useMutation(api.warehouse.setUserRole);
-  const { user } = useAuth();
-
-  return (
-    <div className="flex flex-col gap-4">
-      <p className="px-1 text-sm text-muted-foreground">
-        Pegawai bisa menginput stok dan memindai barang keluar. Atasan
-        mendapat akses laporan dan area pengaturan ini.
-      </p>
-      {team === undefined ? (
-        <div className="flex flex-col gap-3">
-          {Array.from({ length: 3 }).map((_, i) => (
-            <Skeleton key={i} className="h-16 rounded-2xl" />
-          ))}
-        </div>
-      ) : (
-        <Card className="rounded-2xl border-border/70 card-soft">
-          <CardContent className="divide-y divide-border/60 p-0">
-            {team.map((u) => (
-              <div key={u._id} className="flex items-center gap-3 px-4 py-3">
-                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
-                  <Users className="size-4" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">
-                    {u.name || u.email || "Pengguna tanpa nama"}
-                    {u.isAnonymous && (
-                      <span className="text-muted-foreground"> (tamu)</span>
-                    )}
-                  </p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {u.email || "—"}
-                  </p>
-                </div>
-                <div className="flex items-center gap-1 rounded-lg border border-border/70 p-0.5">
-                  {(["staff", "supervisor"] as const).map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      disabled={u._id === user?._id}
-                      className={
-                        "rounded-md px-2.5 py-1 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 " +
-                        (u.warehouseRole === r
-                          ? "bg-primary text-primary-foreground"
-                          : "text-muted-foreground hover:text-foreground")
-                      }
-                      onClick={async () => {
-                        try {
-                          await setUserRole({ userId: u._id, warehouseRole: r });
-                          toast.success(
-                            r === "supervisor"
-                              ? "Peran diubah menjadi atasan."
-                              : "Peran diubah menjadi pegawai.",
-                          );
-                        } catch {
-                          toast.error("Gagal mengubah peran.");
-                        }
-                      }}
-                    >
-                      {r === "staff" ? "Pegawai" : "Atasan"}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      )}
-    </div>
-  );
-}
-
-/* --------------------- Product create/edit dialog --------------------- */
+/* --------------------- Product create dialog --------------------- */
 
 function ProductFormDialog({
   open,
-  existing,
   onClose,
 }: {
   open: boolean;
-  existing?: ProductRow & { defaultCost?: number; sellingPrice?: number };
   onClose: () => void;
 }) {
-  const [code, setCode] = useState(existing?.code ?? "");
-  const [name, setName] = useState(existing?.name ?? "");
-  const [color, setColor] = useState(existing?.color ?? "");
-  const [size, setSize] = useState(existing?.size ?? "");
-  const [unit, setUnit] = useState(existing?.unit ?? "pcs");
-  const [defaultCost, setDefaultCost] = useState(
-    existing?.defaultCost ? String(existing.defaultCost) : "",
-  );
-  const [sellingPrice, setSellingPrice] = useState(
-    existing?.sellingPrice ? String(existing.sellingPrice) : "",
-  );
+  const [code, setCode] = useState("");
+  const [name, setName] = useState("");
+  const [color, setColor] = useState("");
+  const [size, setSize] = useState("");
+  const [unit, setUnit] = useState("pcs");
+  const [defaultCost, setDefaultCost] = useState("");
+  const [sellingPrice, setSellingPrice] = useState("");
   const [saving, setSaving] = useState(false);
 
   const upsertProduct = useMutation(api.warehouse.upsertProduct);
@@ -424,7 +948,6 @@ function ProductFormDialog({
     setSaving(true);
     try {
       await upsertProduct({
-        id: existing?._id,
         code,
         name,
         color,
@@ -433,9 +956,7 @@ function ProductFormDialog({
         defaultCost: defaultCost ? Number(defaultCost) : undefined,
         sellingPrice: sellingPrice ? Number(sellingPrice) : undefined,
       });
-      toast.success(
-        existing ? "Perubahan produk tersimpan." : "Produk baru tersimpan.",
-      );
+      toast.success("Produk baru tersimpan.");
       onClose();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Gagal menyimpan.");
@@ -448,9 +969,7 @@ function ProductFormDialog({
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="rounded-2xl sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>
-            {existing ? "Ubah Produk" : "Tambah Produk"}
-          </DialogTitle>
+          <DialogTitle>Tambah Produk</DialogTitle>
           <DialogDescription>
             Kode produk menjadi isi barcode/QR yang dipindai di menu Scan.
           </DialogDescription>
@@ -533,10 +1052,6 @@ function ProductFormDialog({
               />
             </div>
           </div>
-          <p className="text-xs text-muted-foreground">
-            HPP default dipakai saat barang masuk (tetap bisa diubah per
-            batch); harga jual untuk perhitungan margin.
-          </p>
           <DialogFooter className="mt-2">
             <Button type="button" variant="ghost" onClick={onClose}>
               Batal

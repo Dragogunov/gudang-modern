@@ -125,8 +125,9 @@ export default function Scan() {
     setExpedition("");
   };
 
-  const PLATFORMS = ["Shopee", "TikTok Shop", "Tokopedia", "Website", "WA", "Offline"];
-  const EXPEDITIONS = ["JNE", "J&T", "SiCepat", "AnterAja", "Instant", "Ambil Sendiri"];
+  const platformSettings = useQuery(api.settings.getAppSettings, {});
+  const PLATFORMS = platformSettings?.platforms ?? [];
+  const EXPEDITIONS = platformSettings?.expeditions ?? [];
 
   const handleConfirm = async () => {
     if (!product) return;

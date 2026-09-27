@@ -1,0 +1,17 @@
+{
+  "name": "Azane Warehouse",
+  "short_name": "Azane",
+  "description": "Dashboard stok & HPP untuk tim internal Azane",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#211f1c",
+  "icons": [
+    {
+      "src": "/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

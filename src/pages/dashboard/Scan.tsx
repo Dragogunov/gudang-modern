@@ -25,6 +25,60 @@ import { formatRupiah, productLabel } from "@/lib/warehouse";
 
 const REGION_ID = "warehouse-scanner-region";
 
+/**
+ * Parse satu baris hasil scan menjadi kode + qty opsional.
+ * Format yang didukung:
+ *   AZN-001 x3   ·  AZN-001 *3  ·  AZN-001 :3  ·  AZN-001 ×3
+ *   AZN-001 3    (dua token, token kedua angka)
+ *   AZN-001      (tanpa qty → default 1)
+ */
+export function parseScanEntry(raw: string): { code: string; qty?: number } {
+  const line = raw.trim();
+  // 1) Separator dengan spasi di depan: "KODE x3", "KODE *3", dst.
+  const m1 = line.match(/^(.+?)\s+[*x×:]\s*(\d+)$/i);
+  if (m1 && m1[1].trim()) {
+    return { code: m1[1].trim(), qty: parseInt(m1[2], 10) };
+  }
+  // 2) Separator kuat tanpa spasi (bukan huruf x, agar kode spt "BOX2" aman).
+  const m2 = line.match(/^(.+?)[*×:](\d+)$/);
+  if (m2 && m2[1].trim()) {
+    return { code: m2[1].trim(), qty: parseInt(m2[2], 10) };
+  }
+  // 3) Dua token: "KODE 3".
+  const parts = line.split(/\s+/);
+  if (parts.length === 2 && /^\d+$/.test(parts[1])) {
+    return { code: parts[0], qty: parseInt(parts[1], 10) };
+  }
+  return { code: line };
+}
+
+/**
+ * Parse isi QR/barcode utuh (bisa multi-baris) menjadi daftar entri
+ * {kode, qty}. Baris berisi angka saja menjadi qty untuk kode di
+ * atasnya:
+ *   AZN-001
+ *   3
+ *   AZN-002 x2
+ */
+export function parseScanPayload(
+  decoded: string,
+): Array<{ code: string; qty?: number }> {
+  const lines = decoded
+    .split(/[\n,;]+/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const out: Array<{ code: string; qty?: number }> = [];
+  for (const line of lines) {
+    if (/^\d+$/.test(line) && out.length > 0) {
+      const last = out[out.length - 1];
+      if (last.qty === undefined) last.qty = parseInt(line, 10);
+      continue;
+    }
+    out.push(parseScanEntry(line));
+  }
+  return out;
+}
+
 type CartItem = {
   productId: Id<"products">;
   code: string;
@@ -38,7 +92,12 @@ export default function Scan() {
   const [scanning, setScanning] = useState(false);
   const [starting, setStarting] = useState(false);
   const [manualCode, setManualCode] = useState("");
-  const [pendingCode, setPendingCode] = useState<string | null>(null);
+  // Antrean entri hasil scan (kode + qty) yang belum ada di keranjang —
+  // diproses satu per satu supaya multi-kode baru dalam satu QR semuanya
+  // benar-benar masuk keranjang.
+  const [pendingQueue, setPendingQueue] = useState<
+    Array<{ code: string; qty: number }>
+  >([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [confirming, setConfirming] = useState(false);
   const [lastOut, setLastOut] = useState<{
@@ -49,13 +108,12 @@ export default function Scan() {
 
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const lastScanRef = useRef<{ code: string; at: number }>({ code: "", at: 0 });
-  const cartRef = useRef<CartItem[]>([]);
-  cartRef.current = cart;
 
   const stockOut = useMutation(api.warehouse.stockOut);
+  const headCode = pendingQueue[0]?.code;
   const foundProduct = useQuery(
     api.warehouse.getProductByCode,
-    pendingCode ? { code: pendingCode } : "skip",
+    headCode ? { code: headCode } : "skip",
   );
   const today = useQuery(api.warehouse.todayRange, {});
 
@@ -84,39 +142,51 @@ export default function Scan() {
     };
   }, []);
 
-  const addCodeToCart = useCallback(
-    (rawCode: string) => {
-      const code = rawCode.trim();
+  const addEntryToCart = useCallback(
+    (entry: { code: string; qty?: number }) => {
+      const code = entry.code.trim();
       if (!code) return;
-      const existing = cartRef.current.find((i) => i.code === code);
-      if (existing) {
-        setCart((c) =>
-          c.map((i) =>
-            i.productId === existing.productId
-              ? { ...i, qty: Math.min(i.stock, i.qty + 1) || i.qty + 1 }
-              : i,
-          ),
-        );
-        toast.info(`${code} sudah di keranjang — jumlah +1`);
-        return;
-      }
-      setPendingCode(code);
+      const add = entry.qty && entry.qty > 0 ? entry.qty : 1;
+      setPendingQueue((q) => [...q, { code, qty: add }]);
     },
     [],
   );
 
-  // Saat produk dari hasil scan selesai dimuat, masukkan ke keranjang.
+  // Proses antrean scan: cari produk dari kode di kepala antrean, lalu
+  // tambahkan/merge ke keranjang beserta qty dari QR (jika ada).
   useEffect(() => {
-    if (!pendingCode) return;
+    const head = pendingQueue[0];
+    if (!head) return;
     if (foundProduct === undefined) return; // masih memuat
+    // Query masih menampilkan hasil kode sebelumnya — tunggu dulu.
+    if (foundProduct && foundProduct.code !== head.code) return;
+    const dropHead = () => setPendingQueue((q) => q.slice(1));
+
     if (foundProduct === null) {
-      toast.error(`Kode "${pendingCode}" tidak ditemukan di katalog.`);
-      setPendingCode(null);
+      toast.error(`Kode "${head.code}" tidak ditemukan di katalog.`);
+      dropHead();
       return;
     }
     const p = foundProduct;
+    const qty = head.qty;
+    if (p.stock > 0 && qty > p.stock) {
+      toast.warning(
+        `${p.code}: jumlah di QR (${qty}) melebihi stok (sisa ${p.stock}) — sesuaikan di keranjang.`,
+      );
+    }
     setCart((c) => {
-      if (c.some((i) => i.productId === p._id)) return c;
+      const idx = c.findIndex((i) => i.productId === p._id);
+      if (idx >= 0) {
+        // Kode sudah ada di keranjang → tambahkan qty, hormati batas stok.
+        const cur = c[idx];
+        const merged =
+          p.stock > 0
+            ? Math.min(cur.qty + qty, p.stock)
+            : cur.qty + qty;
+        const next = [...c];
+        next[idx] = { ...cur, qty: merged };
+        return next;
+      }
       return [
         ...c,
         {
@@ -125,12 +195,12 @@ export default function Scan() {
           label: productLabel({ name: p.name, color: p.color, size: p.size }),
           unit: p.unit,
           stock: p.stock,
-          qty: 1,
+          qty,
         },
       ];
     });
-    setPendingCode(null);
-  }, [pendingCode, foundProduct]);
+    dropHead();
+  }, [pendingQueue, foundProduct]);
 
   const startScanner = async () => {
     if (scanning || starting) return;
@@ -147,17 +217,18 @@ export default function Scan() {
           const last = lastScanRef.current;
           if (last.code === decoded && now - last.at < 2000) return;
           lastScanRef.current = { code: decoded, at: now };
-          // QR berisi beberapa kode produk, dipisah baris/koma/titik-koma/spasi
-          const codes = decoded
-            .split(/[\n,;]+|\s{2,}/)
-            .map((c) => c.trim())
-            .filter(Boolean);
-          if (codes.length > 1) {
-            toast.success(`${codes.length} kode terbaca dari QR`);
-            codes.forEach((c) => addCodeToCart(c));
-          } else {
-            addCodeToCart(decoded);
+          // QR berisi beberapa kode produk (bisa disertai qty), dipisah
+          // baris/koma/titik-koma. Contoh: "AZN-001 x3, AZN-002".
+          const entries = parseScanPayload(decoded);
+          if (entries.length > 1) {
+            const withQty = entries.filter((e) => e.qty !== undefined).length;
+            toast.success(
+              withQty > 0
+                ? `${entries.length} kode terbaca dari QR (${withQty} disertai jumlah)`
+                : `${entries.length} kode terbaca dari QR`,
+            );
           }
+          entries.forEach((e) => addEntryToCart(e));
         },
         () => {
           /* frame tanpa barcode — abaikan */
@@ -180,11 +251,7 @@ export default function Scan() {
     e.preventDefault();
     const raw = manualCode.trim();
     if (!raw) return;
-    raw
-      .split(/[\n,;]+/)
-      .map((c) => c.trim())
-      .filter(Boolean)
-      .forEach((c) => addCodeToCart(c));
+    parseScanPayload(raw).forEach((e) => addEntryToCart(e));
     setManualCode("");
   };
 
@@ -242,7 +309,7 @@ export default function Scan() {
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Pindai beberapa produk sekaligus — cocok untuk pesanan lebih dari
-          satu varian. QR berisi banyak kode juga didukung.
+          satu varian. QR berisi banyak kode dan jumlah (qty) juga didukung.
         </p>
         {today && (
           <p className="mt-2 text-xs font-medium text-muted-foreground">
@@ -276,8 +343,8 @@ export default function Scan() {
                 Mulai Scan
               </Button>
               <p className="max-w-xs text-xs text-white/60">
-                Setiap scan langsung masuk keranjang — QR multi-produk
-                dipisah baris, koma, atau titik-koma
+                Setiap scan langsung masuk keranjang — multi-produk dipisah
+                baris/koma, qty ditulis setelah kode (mis. AZN-001 x3)
               </p>
             </div>
           )}
@@ -292,7 +359,7 @@ export default function Scan() {
             <Input
               value={manualCode}
               onChange={(e) => setManualCode(e.target.value)}
-              placeholder="…atau ketik beberapa kode (mis. AZN-001, AZN-002)"
+              placeholder="…atau ketik: AZN-001 x3, AZN-002"
               className="h-10"
             />
             <Button type="submit" variant="secondary" className="gap-1.5">

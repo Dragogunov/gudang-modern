@@ -1,0 +1,95 @@
+import { authTables } from "@convex-dev/auth/server";
+import { defineSchema, defineTable } from "convex/server";
+import { Infer, v } from "convex/values";
+
+// default user roles. can add / remove based on the project as needed
+export const ROLES = {
+  ADMIN: "admin",
+  USER: "user",
+  MEMBER: "member",
+} as const;
+
+export const roleValidator = v.union(
+  v.literal(ROLES.ADMIN),
+  v.literal(ROLES.USER),
+  v.literal(ROLES.MEMBER),
+);
+export type Role = Infer<typeof roleValidator>;
+
+// Warehouse roles for the app experience
+export const WAREHOUSE_ROLES = {
+  STAFF: "staff", // pegawai gudang: input barang masuk / keluar + scan
+  SUPERVISOR: "supervisor", // atasan: semua akses + laporan
+} as const;
+
+export const warehouseRoleValidator = v.union(
+  v.literal(WAREHOUSE_ROLES.STAFF),
+  v.literal(WAREHOUSE_ROLES.SUPERVISOR),
+);
+
+const schema = defineSchema(
+  {
+    // default auth tables using convex auth.
+    ...authTables, // do not remove or modify
+
+    // the users table is the default users table that is brought in by the authTables
+    users: defineTable({
+      name: v.optional(v.string()), // name of the user. do not remove
+      image: v.optional(v.string()), // image of the user. do not remove
+      email: v.optional(v.string()), // email of the user. do not remove
+      emailVerificationTime: v.optional(v.number()), // email verification time. do not remove
+      isAnonymous: v.optional(v.boolean()), // is the user anonymous. do not remove
+
+      role: v.optional(roleValidator), // role of the user. do not remove
+      warehouseRole: v.optional(warehouseRoleValidator), // pegawai / atasan
+    }).index("email", ["email"]), // index for the email. do not remove or modify
+
+    // Katalog produk. Kode ini adalah isi barcode/QR dari dashboard cetak resi.
+    products: defineTable({
+      code: v.string(), // kode produk (isi barcode) — unik
+      name: v.string(), // nama produk
+      color: v.string(), // warna
+      size: v.string(), // size
+      unit: v.string(), // satuan (pcs, lusin, dsb)
+      archived: v.optional(v.boolean()),
+    })
+      .index("code", ["code"])
+      .index("name", ["name"]),
+
+    // Batch barang masuk. FIFO: barang keluar selalu dari batch dengan
+    // receivedAt paling lama (dan _creationTime paling kecil) yang masih
+    // punya sisa stok.
+    stockBatches: defineTable({
+      productId: v.id("products"),
+      quantity: v.number(), // sisa stok di batch ini
+      initialQuantity: v.number(), // jumlah saat barang masuk
+      receivedAt: v.number(), // tanggal masuk (ms)
+      note: v.optional(v.string()),
+      createdBy: v.optional(v.id("users")),
+    }).index("by_product", ["productId", "receivedAt"]),
+
+    // Kartu stok: riwayat barang masuk & keluar
+    movements: defineTable({
+      productId: v.id("products"),
+      type: v.union(v.literal("in"), v.literal("out")),
+      quantity: v.number(),
+      // FIFO allocation (hanya untuk type "out"): batchId -> qty diambil
+      allocations: v.optional(
+        v.array(v.object({ batchId: v.id("stockBatches"), quantity: v.number() })),
+      ),
+      reference: v.optional(v.string()), // no. referensi / resi
+      note: v.optional(v.string()),
+      movedAt: v.number(), // tanggal transaksi (ms)
+      createdBy: v.optional(v.id("users")),
+      createdByName: v.optional(v.string()),
+      source: v.optional(v.union(v.literal("manual"), v.literal("scan"))),
+    })
+      .index("by_product", ["productId", "movedAt"])
+      .index("by_date", ["movedAt"]),
+  },
+  {
+    schemaValidation: false,
+  },
+);
+
+export default schema;

@@ -1,0 +1,78 @@
+import type { Id } from "@/convex/_generated/dataModel";
+
+/** Tanggal lokal (Asia/Jakarta) dalam format YYYY-MM-DD. */
+export function localDateKey(ms: number): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(ms);
+}
+
+/** Rentang [mulai, selesai) untuk satu hari lokal, dalam ms epoch. */
+export function localDayRange(ms: number): { start: number; end: number } {
+  const key = localDateKey(ms);
+  // WIB = UTC+7
+  const start = new Date(`${key}T00:00:00+07:00`).getTime();
+  const end = new Date(`${key}T00:00:00+07:00`);
+  end.setDate(end.getDate() + 1);
+  return { start, end: end.getTime() };
+}
+
+/** Rentang [mulai, selesai) untuk N hari terakhir (termasuk hari ini). */
+export function lastNDaysRange(n: number): { start: number; end: number } {
+  const { start } = localDayRange(Date.now());
+  const end = Date.now() + 60 * 1000;
+  return { start: start - (n - 1) * 24 * 60 * 60 * 1000, end };
+}
+
+export function formatDateTime(ms: number): string {
+  return new Intl.DateTimeFormat("id-ID", {
+    timeZone: "Asia/Jakarta",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(ms);
+}
+
+export function formatDate(ms: number): string {
+  return new Intl.DateTimeFormat("id-ID", {
+    timeZone: "Asia/Jakarta",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(ms);
+}
+
+export function relativeDayLabel(ms: number): string {
+  const key = localDateKey(ms);
+  const today = localDateKey(Date.now());
+  const yesterday = localDateKey(Date.now() - 24 * 60 * 60 * 1000);
+  if (key === today) return "Hari ini";
+  if (key === yesterday) return "Kemarin";
+  return formatDate(ms);
+}
+
+export function productLabel(p: {
+  name: string;
+  color: string;
+  size: string;
+}): string {
+  return [p.name, p.color, p.size].filter(Boolean).join(" · ");
+}
+
+export type ProductListItem = {
+  _id: Id<"products">;
+  code: string;
+  name: string;
+  color: string;
+  size: string;
+  unit: string;
+  stock: number;
+  batchCount: number;
+  oldestBatchAt?: number;
+  newestBatchAt?: number;
+};

@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { query, mutation, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
+import { warehouseRoleValidator } from "./schema";
 
 /* ----------------------------- Queries ----------------------------- */
 
@@ -34,12 +35,19 @@ export const listProducts = query({
         const open = batches.filter((b) => b.quantity > 0);
         const oldest = open[0];
         const newest = open[open.length - 1];
+        const stock = open.reduce((s, b) => s + b.quantity, 0);
+        const stockValue = open.reduce(
+          (s, b) => s + b.quantity * (b.unitCost ?? 0),
+          0,
+        );
         return {
           ...p,
-          stock: open.reduce((s, b) => s + b.quantity, 0),
+          stock,
           batchCount: open.length,
           oldestBatchAt: oldest?.receivedAt,
           newestBatchAt: newest?.receivedAt,
+          avgHpp: stock > 0 ? stockValue / stock : 0,
+          stockValue,
         };
       }),
     );
@@ -59,7 +67,17 @@ export const getProduct = query({
         .collect()
     ).sort((a, b) => a.receivedAt - b.receivedAt || a._creationTime - b._creationTime);
     const stock = batches.reduce((s, b) => s + b.quantity, 0);
-    return { product, batches, stock };
+    const stockValue = batches.reduce(
+      (s, b) => s + b.quantity * (b.unitCost ?? 0),
+      0,
+    );
+    return {
+      product,
+      batches,
+      stock,
+      stockValue,
+      avgHpp: stock > 0 ? stockValue / stock : 0,
+    };
   },
 });
 
@@ -81,11 +99,18 @@ export const getProductByCode = query({
     ).sort((a, b) => a.receivedAt - b.receivedAt || a._creationTime - b._creationTime);
     const open = batches.filter((b) => b.quantity > 0);
     const oldest = open[0];
+    const stock = open.reduce((s, b) => s + b.quantity, 0);
+    const stockValue = open.reduce(
+      (s, b) => s + b.quantity * (b.unitCost ?? 0),
+      0,
+    );
     return {
       ...product,
-      stock: open.reduce((s, b) => s + b.quantity, 0),
+      stock,
       oldestBatchAt: oldest?.receivedAt,
       batchCount: open.length,
+      avgHpp: stock > 0 ? stockValue / stock : 0,
+      stockValue,
     };
   },
 });
@@ -119,6 +144,17 @@ export const listMovements = query({
     return await Promise.all(
       out.map(async (m) => {
         const product = await ctx.db.get(m.productId);
+        let totalHpp: number | undefined = undefined;
+        if (m.type === "out" && m.allocations) {
+          let hpp = 0;
+          for (const a of m.allocations) {
+            const batch = await ctx.db.get(a.batchId);
+            hpp += a.quantity * (batch?.unitCost ?? 0);
+          }
+          totalHpp = hpp;
+        } else if (m.type === "in" && m.unitCost !== undefined) {
+          totalHpp = m.quantity * m.unitCost;
+        }
         return {
           ...m,
           productName: product?.name ?? "(produk dihapus)",
@@ -126,6 +162,7 @@ export const listMovements = query({
           productColor: product?.color ?? "",
           productSize: product?.size ?? "",
           unit: product?.unit ?? "pcs",
+          totalHpp,
         };
       }),
     );
@@ -205,10 +242,11 @@ export const stockIn = mutation({
   args: {
     productId: v.id("products"),
     quantity: v.number(),
+    unitCost: v.optional(v.number()),
     receivedAt: v.optional(v.number()),
     note: v.optional(v.string()),
   },
-  handler: async (ctx, { productId, quantity, receivedAt, note }) => {
+  handler: async (ctx, { productId, quantity, unitCost, receivedAt, note }) => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
     if (!Number.isFinite(quantity) || quantity <= 0) {
@@ -224,6 +262,7 @@ export const stockIn = mutation({
       productId,
       quantity,
       initialQuantity: quantity,
+      unitCost: unitCost ?? undefined,
       receivedAt: receivedAt ?? now,
       note: note?.trim() || undefined,
       createdBy: userId,
@@ -233,6 +272,7 @@ export const stockIn = mutation({
       productId,
       type: "in",
       quantity,
+      unitCost: unitCost ?? undefined,
       note: note?.trim() || undefined,
       movedAt: receivedAt ?? now,
       createdBy: userId,
@@ -268,9 +308,12 @@ export const stockOut = mutation({
 
     const allocations = await allocateFifo(ctx, productId, quantity);
 
+    // HPP FIFO: jumlahkan nilai tiap batch yang dipakai, lalu kurangi stoknya
+    let totalHpp = 0;
     for (const a of allocations) {
       const batch = await ctx.db.get(a.batchId);
       if (!batch) continue;
+      totalHpp += a.quantity * (batch.unitCost ?? 0);
       await ctx.db.patch(batch._id, { quantity: batch.quantity - a.quantity });
     }
 
@@ -280,6 +323,7 @@ export const stockOut = mutation({
       type: "out",
       quantity,
       allocations,
+      totalHpp,
       reference: reference?.trim() || undefined,
       note: note?.trim() || undefined,
       movedAt: movedAt ?? Date.now(),
@@ -288,7 +332,7 @@ export const stockOut = mutation({
       source: source ?? "manual",
     });
 
-    return { movementId, allocations };
+    return { movementId, allocations, totalHpp, avgHppOut: totalHpp / quantity };
   },
 });
 
@@ -301,8 +345,9 @@ export const upsertProduct = mutation({
     color: v.string(),
     size: v.string(),
     unit: v.string(),
+    defaultCost: v.optional(v.number()),
   },
-  handler: async (ctx, { id, code, name, color, size, unit }) => {
+  handler: async (ctx, { id, code, name, color, size, unit, defaultCost }) => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
 
@@ -327,6 +372,7 @@ export const upsertProduct = mutation({
         color: color.trim() || "-",
         size: size.trim() || "-",
         unit: unit.trim() || "pcs",
+        defaultCost: defaultCost ?? undefined,
       });
       return { id };
     }
@@ -341,6 +387,7 @@ export const upsertProduct = mutation({
       color: color.trim() || "-",
       size: size.trim() || "-",
       unit: unit.trim() || "pcs",
+      defaultCost: defaultCost ?? undefined,
     });
     return { id: newId };
   },
@@ -353,6 +400,48 @@ export const archiveProduct = mutation({
     const userId = await getAuthUserId(ctx);
     if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
     await ctx.db.patch(id, { archived: true });
+  },
+});
+
+/** Aktifkan kembali produk yang diarsipkan. */
+export const restoreProduct = mutation({
+  args: { id: v.id("products") },
+  handler: async (ctx, { id }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    await ctx.db.patch(id, { archived: false });
+  },
+});
+
+/** Daftar anggota tim (untuk area admin). */
+export const listTeam = query({
+  args: {},
+  handler: async (ctx) => {
+    const users = await ctx.db.query("users").collect();
+    return users.map((u) => ({
+      _id: u._id,
+      name: u.name,
+      email: u.email,
+      isAnonymous: u.isAnonymous ?? false,
+      warehouseRole: u.warehouseRole ?? ("staff" as const),
+    }));
+  },
+});
+
+/** Ubah peran anggota tim (hanya atasan). */
+export const setUserRole = mutation({
+  args: {
+    userId: v.id("users"),
+    warehouseRole: warehouseRoleValidator,
+  },
+  handler: async (ctx, { userId, warehouseRole }) => {
+    const currentId = await getAuthUserId(ctx);
+    if (currentId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const current = await ctx.db.get(currentId);
+    if (current?.warehouseRole !== "supervisor") {
+      throw new Error("Hanya atasan yang dapat mengubah peran anggota tim.");
+    }
+    await ctx.db.patch(userId, { warehouseRole });
   },
 });
 
@@ -379,18 +468,21 @@ export const seedDemoData = mutation({
     for (const d of demo) {
       const productId = await ctx.db.insert("products", d);
 
+      const cost = 65_000 + Math.round(Math.random() * 4) * 2_500;
       const b1 = await ctx.db.insert("stockBatches", {
         productId,
         quantity: 40,
         initialQuantity: 60,
+        unitCost: cost,
         receivedAt: now - 30 * day,
         note: "Batch awal",
         createdBy: userId,
       });
-      const b2 = await ctx.db.insert("stockBatches", {
+      await ctx.db.insert("stockBatches", {
         productId,
         quantity: 25,
         initialQuantity: 25,
+        unitCost: cost + 3_000,
         receivedAt: now - 10 * day,
         note: "Restock minggu lalu",
         createdBy: userId,
@@ -399,6 +491,7 @@ export const seedDemoData = mutation({
         productId,
         type: "in",
         quantity: 60,
+        unitCost: cost,
         note: "Batch awal",
         movedAt: now - 30 * day,
         createdBy: userId,
@@ -410,6 +503,7 @@ export const seedDemoData = mutation({
         type: "out",
         quantity: 20,
         allocations: [{ batchId: b1, quantity: 20 }],
+        totalHpp: 20 * cost,
         reference: "RC-SEED-001",
         movedAt: now - 12 * day,
         createdBy: userId,
@@ -420,6 +514,7 @@ export const seedDemoData = mutation({
         productId,
         type: "in",
         quantity: 25,
+        unitCost: cost + 3_000,
         note: "Restock minggu lalu",
         movedAt: now - 10 * day,
         createdBy: userId,

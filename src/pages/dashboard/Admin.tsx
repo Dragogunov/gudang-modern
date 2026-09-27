@@ -16,18 +16,21 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatRupiah } from "@/lib/warehouse";
-import { useMutation, useQuery } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import {
   AlertTriangle,
   Archive,
   Boxes,
   Crown,
   DatabaseZap,
+  Flame,
   KeyRound,
   Loader2,
   PackagePlus,
   Pencil,
+  PlugZap,
   Plus,
+  RefreshCw,
   Search,
   Store,
   Truck,
@@ -118,7 +121,134 @@ export default function Admin() {
       {tab === "kanal" && <ChannelTab />}
       {tab === "supplier" && <SupplierTab />}
       {tab === "katalog" && isSupervisor && <CatalogManager />}
+
+      {isSupervisor && <FirestoreSection />}
     </div>
+  );
+}
+
+/* ====================== Integrasi Firestore ====================== */
+
+function FirestoreSection() {
+  const ping = useAction(api.firestore.ping);
+  const syncStock = useAction(api.firestore.syncStock);
+
+  const [testing, setTesting] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [status, setStatus] = useState<{
+    ok: boolean;
+    projectId?: string;
+    checkedAt?: string;
+  } | null>(null);
+  const [syncResult, setSyncResult] = useState<{
+    synced: number;
+    collection: string;
+  } | null>(null);
+
+  const handlePing = async () => {
+    setTesting(true);
+    setStatus(null);
+    try {
+      const res = await ping({});
+      setStatus(res);
+      if (res.ok) {
+        toast.success("Koneksi Firestore berhasil.");
+      } else {
+        toast.error("Firestore merespons tidak valid.");
+      }
+    } catch (err) {
+      setStatus({ ok: false });
+      toast.error(
+        err instanceof Error ? err.message : "Gagal terhubung ke Firestore.",
+      );
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleSync = async () => {
+    setSyncing(true);
+    setSyncResult(null);
+    try {
+      const res = await syncStock({});
+      setSyncResult(res);
+      toast.success(
+        `${res.synced} produk tersinkron ke koleksi "${res.collection}".`,
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Gagal sinkron ke Firestore.",
+      );
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  return (
+    <Card className="rounded-2xl border-border/70 card-soft">
+      <CardContent className="p-4">
+        <p className="flex items-center gap-1.5 text-sm font-semibold">
+          <Flame className="size-4 text-orange-500" />
+          Integrasi Google Firestore
+        </p>
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          Sinkronkan ringkasan stok per produk ke koleksi{" "}
+          <span className="font-mono">warehouse_stock</span> di proyek
+          Firebase Anda — cocok untuk dashboard lain atau integrasi lanjutan.
+        </p>
+
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handlePing}
+            disabled={testing}
+            className="gap-1.5"
+          >
+            {testing ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <PlugZap className="size-4" />
+            )}
+            Tes Koneksi
+          </Button>
+          <Button
+            size="sm"
+            onClick={handleSync}
+            disabled={syncing}
+            className="gap-1.5"
+          >
+            {syncing ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <RefreshCw className="size-4" />
+            )}
+            Sinkronkan Stok
+          </Button>
+        </div>
+
+        {status && (
+          <p
+            className={
+              "mt-3 text-xs font-medium " +
+              (status.ok
+                ? "text-emerald-600 dark:text-emerald-400"
+                : "text-destructive")
+            }
+          >
+            {status.ok
+              ? `Terhubung ke proyek "${status.projectId}" · ${status.checkedAt}`
+              : "Koneksi gagal — periksa kredensial di tab Keys."}
+          </p>
+        )}
+        {syncResult && (
+          <p className="mt-1 text-xs text-muted-foreground">
+            Sinkron terakhir: {syncResult.synced} produk →{" "}
+            <span className="font-mono">{syncResult.collection}</span>
+          </p>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

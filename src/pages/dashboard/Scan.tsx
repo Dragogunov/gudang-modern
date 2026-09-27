@@ -12,6 +12,8 @@ import {
   Keyboard,
   Layers,
   Loader2,
+  Maximize2,
+  Minimize2,
   PackageX,
   Plus,
   ScanLine,
@@ -100,6 +102,7 @@ export default function Scan() {
   >([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [confirming, setConfirming] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [lastOut, setLastOut] = useState<{
     items: number;
     qty: number;
@@ -141,6 +144,16 @@ export default function Scan() {
       }
     };
   }, []);
+
+  // Mode layar penuh bisa ditutup dengan tombol Esc.
+  useEffect(() => {
+    if (!expanded) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setExpanded(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [expanded]);
 
   const addEntryToCart = useCallback(
     (entry: { code: string; qty?: number }) => {
@@ -320,12 +333,69 @@ export default function Scan() {
         )}
       </div>
 
-      {/* Camera area */}
-      <Card className="overflow-hidden rounded-2xl border-border/70 card-soft">
-        <div className="relative min-h-56 bg-zinc-900">
+      {/* Camera area — bisa diperbesar layar penuh */}
+      <Card
+        className={
+          expanded
+            ? "fixed inset-0 z-50 flex flex-col rounded-none border-0 bg-zinc-950"
+            : "overflow-hidden rounded-2xl border-border/70 card-soft"
+        }
+      >
+        {expanded && (
           <div
+            key="scan-header"
+            className="flex flex-wrap items-center justify-between gap-2 px-4 py-3"
+          >
+            <p className="flex items-center gap-2 text-sm font-semibold text-white">
+              <ScanLine className="size-4" />
+              Scan Barang Keluar — Layar Penuh
+              {cart.length > 0 && (
+                <Badge className="bg-primary/90 text-primary-foreground">
+                  {cart.length} produk · {totalQty} unit
+                </Badge>
+              )}
+            </p>
+            <div className="flex gap-2">
+              {scanning && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void stopScanner()}
+                  className="gap-1.5 border-white/20 bg-transparent text-white hover:bg-white/10 hover:text-white"
+                >
+                  <X className="size-4" />
+                  Hentikan Kamera
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setExpanded(false)}
+                className="gap-1.5 border-white/20 bg-transparent text-white hover:bg-white/10 hover:text-white"
+              >
+                <Minimize2 className="size-4" />
+                Perkecil
+              </Button>
+            </div>
+          </div>
+        )}
+        <div
+          className={
+            expanded
+              ? "relative min-h-0 flex-1 bg-zinc-900"
+              : "relative min-h-56 bg-zinc-900"
+          }
+        >
+          {/* key stabil: region kamera tidak boleh di-unmount saat toggle
+              layar penuh, supaya stream video tetap jalan. */}
+          <div
+            key={REGION_ID}
             id={REGION_ID}
-            className="mx-auto w-full [&_video]:w-full [&_video]:rounded-none [&_img]:w-full"
+            className={
+              expanded
+                ? "mx-auto h-full w-full [&_img]:h-full [&_img]:w-full [&_video]:h-full [&_video]:object-cover [&_video]:rounded-none"
+                : "mx-auto w-full [&_video]:w-full [&_video]:rounded-none [&_img]:w-full"
+            }
           />
           {!scanning && !starting && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-8 text-center">
@@ -346,6 +416,17 @@ export default function Scan() {
                 Setiap scan langsung masuk keranjang — multi-produk dipisah
                 baris/koma, qty ditulis setelah kode (mis. AZN-001 x3)
               </p>
+              {!expanded && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setExpanded(true)}
+                  className="gap-1.5 text-white/60 hover:bg-white/10 hover:text-white"
+                >
+                  <Maximize2 className="size-3.5" />
+                  Mode layar penuh
+                </Button>
+              )}
             </div>
           )}
           {starting && (
@@ -353,8 +434,18 @@ export default function Scan() {
               <Loader2 className="size-6 animate-spin text-white" />
             </div>
           )}
+          {scanning && !expanded && (
+            <Button
+              size="sm"
+              onClick={() => setExpanded(true)}
+              className="absolute right-3 top-3 gap-1.5 bg-black/60 text-white shadow-lg hover:bg-black/80"
+            >
+              <Maximize2 className="size-4" />
+              Perbesar
+            </Button>
+          )}
         </div>
-        <CardContent className="p-4">
+        <CardContent className={expanded ? "border-t border-white/10 bg-zinc-950 p-4" : "p-4"}>
           <form onSubmit={handleManualSubmit} className="flex gap-2">
             <Input
               value={manualCode}

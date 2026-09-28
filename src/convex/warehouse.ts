@@ -1,6 +1,11 @@
 import { v } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { query, mutation, type QueryCtx } from "./_generated/server";
+import {
+  query,
+  mutation,
+  type QueryCtx,
+  type MutationCtx,
+} from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { warehouseRoleValidator } from "./schema";
 
@@ -806,9 +811,7 @@ async function hashPin(pin: string, salt: string): Promise<string> {
  * Pastikan pemanggil adalah atasan (supervisor) dengan PIN yang benar.
  * Dipakai untuk aksi sensitif: edit & hapus riwayat stok.
  */
-async function requireSupervisorWithPin<
-  Ctx extends { db: QueryCtx["db"] },
->(ctx: Ctx, pin: string) {
+async function requireSupervisorWithPin(ctx: MutationCtx, pin: string) {
   const userId = await getAuthUserId(ctx);
   if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
   const user = await ctx.db.get(userId);

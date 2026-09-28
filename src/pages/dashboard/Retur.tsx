@@ -7,16 +7,25 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { formatDateTime, productLabel } from "@/lib/warehouse";
+import {
+  formatDateTime,
+  formatRupiahShort,
+  productLabel,
+} from "@/lib/warehouse";
 import { useMutation, useQuery } from "convex/react";
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  BarChart3,
+  Coins,
   Loader2,
+  PackageCheck,
+  PackageX,
   RotateCcw,
   Search,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { Link } from "react-router";
 import { toast } from "sonner";
 
 type ProductOption = {
@@ -50,14 +59,29 @@ const REASONS = [
   "Lainnya",
 ];
 
+const PERIODS = [
+  { key: "1", label: "Hari ini", days: 1 },
+  { key: "7", label: "7 hari", days: 7 },
+  { key: "30", label: "30 hari", days: 30 },
+  { key: "month", label: "Bulan ini", months: 1 },
+] as const;
+
 export default function Retur() {
-  const [tab, setTab] = useState<"catat" | "riwayat">("catat");
+  const [tab, setTab] = useState<"catat" | "riwayat" | "ringkasan">("catat");
+  const [rangeKey, setRangeKey] = useState<string>("7");
 
   const products = useQuery(api.warehouse.listProducts, {});
   const returns = useQuery(api.warehouse.listMovements, {
     limit: 300,
   });
   const recordReturn = useMutation(api.warehouse.recordReturn);
+
+  const analyticsArgs =
+    rangeKey === "month" ? { months: 1 } : { days: Number(rangeKey) || 7 };
+  const analytics = useQuery(
+    api.warehouse.getAnalytics,
+    tab === "ringkasan" ? analyticsArgs : "skip",
+  );
 
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<ProductOption | null>(null);
@@ -137,7 +161,10 @@ export default function Retur() {
         </p>
       </div>
 
-      <Tabs value={tab} onValueChange={(v) => setTab(v as "catat" | "riwayat")}>
+      <Tabs
+        value={tab}
+        onValueChange={(v) => setTab(v as "catat" | "riwayat" | "ringkasan")}
+      >
         <TabsList className="h-10 w-full sm:w-auto">
           <TabsTrigger value="catat" className="flex-1 gap-1.5 sm:flex-none">
             <RotateCcw className="size-4" />
@@ -151,10 +178,20 @@ export default function Retur() {
               </Badge>
             )}
           </TabsTrigger>
+          <TabsTrigger value="ringkasan" className="flex-1 gap-1.5 sm:flex-none">
+            <BarChart3 className="size-4" />
+            Ringkasan
+          </TabsTrigger>
         </TabsList>
       </Tabs>
 
-      {tab === "catat" ? (
+      {tab === "ringkasan" ? (
+        <SummaryReturn
+          analytics={analytics as ReturnAnalytics | undefined}
+          rangeKey={rangeKey}
+          onRangeChange={setRangeKey}
+        />
+      ) : tab === "catat" ? (
         <div className="flex flex-col gap-4">
           {/* Step 1: arah retur */}
           <Card className="rounded-2xl border-border/70 card-soft">
@@ -389,5 +426,286 @@ export default function Retur() {
         </>
       )}
     </div>
+  );
+}
+
+/* ========================= Ringkasan / KPI Retur ========================= */
+
+type ReturnAnalytics = {
+  periodDays: number;
+  periodMode?: "days" | "month";
+  outQty: number;
+  prevOutQty: number;
+  returnCount: number;
+  returnQty: number;
+  returnInCount: number;
+  returnInQty: number;
+  returnOutCount: number;
+  returnOutQty: number;
+  returnOutHpp: number;
+  returnRate: number;
+  prevReturnQty: number;
+  returnReasons: Array<{
+    reason: string;
+    count: number;
+    qty: number;
+    inQty: number;
+    outQty: number;
+  }>;
+  returnProducts: Array<{
+    productId: string;
+    name: string;
+    code: string;
+    unit: string;
+    count: number;
+    returnInQty: number;
+    returnOutQty: number;
+    returnHpp: number;
+  }>;
+};
+
+function SummaryReturn({
+  analytics,
+  rangeKey,
+  onRangeChange,
+}: {
+  analytics: ReturnAnalytics | undefined;
+  rangeKey: string;
+  onRangeChange: (k: string) => void;
+}) {
+  if (analytics === undefined) {
+    return (
+      <div className="flex flex-col gap-3">
+        <Skeleton className="h-10 w-64 rounded-xl" />
+        {Array.from({ length: 3 }).map((_, i) => (
+          <Skeleton key={i} className="h-28 rounded-2xl" />
+        ))}
+      </div>
+    );
+  }
+
+  const isMonth = analytics.periodMode === "month";
+  const label = isMonth ? "bulan ini" : `${analytics.periodDays} hari`;
+  const delta =
+    analytics.prevReturnQty > 0
+      ? ((analytics.returnQty - analytics.prevReturnQty) /
+          analytics.prevReturnQty) *
+        100
+      : analytics.returnQty > 0
+        ? 100
+        : 0;
+  const maxReasonQty = Math.max(
+    ...analytics.returnReasons.map((r) => r.qty),
+    1,
+  );
+
+  return (
+    <div className="flex flex-col gap-5">
+      {/* Pilihan periode */}
+      <Tabs value={rangeKey} onValueChange={onRangeChange}>
+        <TabsList className="h-10 w-full sm:w-auto">
+          {PERIODS.map((r) => (
+            <TabsTrigger
+              key={r.key}
+              value={r.key}
+              className="flex-1 sm:flex-none"
+            >
+              {r.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
+
+      {/* KPI utama */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiCard
+          icon={<RotateCcw className="size-4.5" />}
+          label={`Total retur ${label}`}
+          value={`${analytics.returnQty} unit`}
+          sub={`${analytics.returnCount} transaksi`}
+        />
+        <KpiCard
+          icon={<PackageCheck className="size-4.5" />}
+          label="Dari pelanggan (masuk)"
+          value={`${analytics.returnInQty} unit`}
+          sub={`${analytics.returnInCount} transaksi kembali ke stok`}
+          tone="in"
+        />
+        <KpiCard
+          icon={<PackageX className="size-4.5" />}
+          label="Ke supplier (keluar)"
+          value={`${analytics.returnOutQty} unit`}
+          sub={`${analytics.returnOutCount} transaksi keluar dari stok`}
+          tone="out"
+        />
+        <KpiCard
+          icon={<Coins className="size-4.5" />}
+          label="Nilai HPP retur keluar"
+          value={formatRupiahShort(analytics.returnOutHpp)}
+          sub="nilai barang ditarik dari stok"
+        />
+      </div>
+
+      {/* Tingkat retur + perbandingan periode */}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Card className="rounded-2xl border-border/70 card-soft">
+          <CardContent className="p-4">
+            <p className="text-sm font-semibold">Tingkat retur pelanggan</p>
+            <p className="mt-1 text-2xl font-bold tabular-nums">
+              {analytics.returnRate.toFixed(1)}%
+            </p>
+            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full rounded-full bg-amber-500/80"
+                style={{ width: `${Math.min(100, analytics.returnRate)}%` }}
+              />
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              {analytics.returnInQty} unit kembali dari
+              {" "}
+              {analytics.outQty - analytics.returnOutQty} unit terjual
+              (barang keluar non-retur) sepanjang {label}.
+            </p>
+          </CardContent>
+        </Card>
+        <Card className="rounded-2xl border-border/70 card-soft">
+          <CardContent className="flex items-center justify-between p-4">
+            <div>
+              <p className="text-sm font-semibold">Perbandingan periode</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Retur {label}: {analytics.returnQty} unit vs periode
+                sebelumnya: {analytics.prevReturnQty} unit
+              </p>
+            </div>
+            <Badge
+              className={
+                delta > 0
+                  ? "bg-rose-500/10 text-rose-700 hover:bg-rose-500/10 dark:text-rose-400"
+                  : "bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-400"
+              }
+            >
+              {delta > 0 ? "▲" : "▼"} {Math.abs(delta).toFixed(0)}%
+            </Badge>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Breakdown per alasan */}
+      <Card className="rounded-2xl border-border/70 card-soft">
+        <CardContent className="p-4">
+          <p className="text-sm font-semibold">Alasan retur terbanyak</p>
+          {analytics.returnReasons.length === 0 ? (
+            <p className="mt-2 text-sm text-muted-foreground">
+              Belum ada retur pada periode ini. 👍
+            </p>
+          ) : (
+            <div className="mt-3 flex flex-col gap-2.5">
+              {analytics.returnReasons.map((r) => (
+                <div key={r.reason}>
+                  <div className="flex items-center justify-between gap-3 text-sm">
+                    <span className="min-w-0 truncate">{r.reason}</span>
+                    <span className="shrink-0 font-semibold tabular-nums">
+                      {r.qty} unit · {r.count}x
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
+                    <div
+                      className="h-full rounded-full bg-primary/70"
+                      style={{ width: `${(r.qty / maxReasonQty) * 100}%` }}
+                    />
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    {r.inQty} dari pelanggan · {r.outQty} ke supplier
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Produk paling sering diretur */}
+      <Card className="rounded-2xl border-border/70 card-soft">
+        <CardContent className="p-4">
+          <p className="text-sm font-semibold">Produk paling sering diretur</p>
+          {analytics.returnProducts.length === 0 ? (
+            <p className="mt-2 text-sm text-muted-foreground">
+              Belum ada data produk retur pada periode ini.
+            </p>
+          ) : (
+            <div className="mt-3 flex flex-col divide-y divide-border/60">
+              {analytics.returnProducts.slice(0, 8).map((p) => (
+                <Link
+                  key={p.productId}
+                  to={`/dashboard/stok/${p.productId}`}
+                  className="flex items-center justify-between gap-3 py-2.5 text-sm hover:underline"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-medium">{p.name}</p>
+                    <p className="text-xs text-muted-foreground">
+                      <span className="font-mono">{p.code}</span> · {p.count}x
+                      retur
+                    </p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="font-semibold tabular-nums">
+                      {p.returnInQty + p.returnOutQty} {p.unit}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {p.returnInQty} masuk · {p.returnOutQty} keluar
+                      {p.returnHpp > 0
+                        ? ` · HPP ${formatRupiahShort(p.returnHpp)}`
+                        : ""}
+                    </p>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function KpiCard({
+  icon,
+  label,
+  value,
+  sub,
+  tone = "default",
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  sub?: string;
+  tone?: "default" | "in" | "out";
+}) {
+  return (
+    <Card className="rounded-2xl border-border/70 card-soft">
+      <CardContent className="p-4">
+        <div
+          className={
+            "flex size-8 items-center justify-center rounded-lg " +
+            (tone === "in"
+              ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+              : tone === "out"
+                ? "bg-rose-500/10 text-rose-600 dark:text-rose-400"
+                : "bg-primary/10 text-primary")
+          }
+        >
+          {icon}
+        </div>
+        <p className="mt-2.5 text-xl font-bold leading-none tabular-nums">
+          {value}
+        </p>
+        <p className="mt-1 text-[11px] font-medium text-muted-foreground">
+          {label}
+        </p>
+        {sub && (
+          <p className="mt-0.5 text-[10px] text-muted-foreground/80">{sub}</p>
+        )}
+      </CardContent>
+    </Card>
   );
 }

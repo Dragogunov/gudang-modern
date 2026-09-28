@@ -23,6 +23,8 @@ import {
   FileBarChart2,
   Layers,
   Lock,
+  Percent,
+  RotateCcw,
   Store,
   Truck,
   Users,
@@ -489,11 +491,37 @@ type Analytics = {
   prevOutQty: number;
   avgQtyPerTxn: number;
   outHpp: number;
+  returnCount?: number;
+  returnQty?: number;
+  returnInCount?: number;
+  returnInQty?: number;
+  returnOutCount?: number;
+  returnOutQty?: number;
+  returnOutHpp?: number;
+  returnRate?: number;
+  prevReturnQty?: number;
+  returnReasons?: Array<{
+    reason: string;
+    count: number;
+    qty: number;
+    inQty: number;
+    outQty: number;
+  }>;
+  returnProducts?: Array<{
+    productId: string;
+    name: string;
+    code: string;
+    unit: string;
+    count: number;
+    returnInQty: number;
+    returnOutQty: number;
+    returnHpp: number;
+  }>;
+  daily: Array<{ day: string; outQty: number; txns: number; returnQty: number }>;
   platforms: Array<{ name: string; qty: number; txns: number }>;
   expeditions: Array<{ name: string; qty: number; txns: number }>;
   staffBreakdown: Array<{ name: string; scans: number; qty: number }>;
   peakHours: Array<{ hour: number; count: number }>;
-  daily: Array<{ day: string; outQty: number; txns: number }>;
 };
 
 function AnalyticsView({ rangeKey }: { rangeKey: string }) {
@@ -727,6 +755,93 @@ function AnalyticsView({ rangeKey }: { rangeKey: string }) {
         </div>
       </section>
 
+      {/* ===== 2b. Analisis Retur ===== */}
+      <section className="flex flex-col gap-3">
+        <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground">
+          Analisis Retur
+        </h2>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <MiniStat
+            icon={<RotateCcw className="size-4.5" />}
+            label={`Retur ${keluarLabel}`}
+            value={`${a.returnQty ?? 0} unit`}
+          />
+          <MiniStat
+            icon={<ArrowDownLeft className="size-4.5" />}
+            label="Dari pelanggan"
+            value={`${a.returnInQty ?? 0} unit`}
+            tone="ok"
+          />
+          <MiniStat
+            icon={<ArrowUpRight className="size-4.5" />}
+            label="Ke supplier"
+            value={`${a.returnOutQty ?? 0} unit`}
+            tone="warn"
+          />
+          <MiniStat
+            icon={<Percent className="size-4.5" />}
+            label="Tingkat retur"
+            value={`${(a.returnRate ?? 0).toFixed(1)}%`}
+          />
+        </div>
+        <p className="text-xs text-muted-foreground">
+          HPP retur ke supplier {keluarLabel}: {formatRupiahShort(a.returnOutHpp ?? 0)} · total {a.returnCount ?? 0}{" "}
+          transaksi retur.
+        </p>
+
+        {(a.returnReasons?.length ?? 0) > 0 && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Card className="rounded-2xl border-border/70 card-soft">
+              <CardContent className="p-4">
+                <p className="flex items-center gap-1.5 text-sm font-semibold">
+                  <RotateCcw className="size-4 text-amber-500" />
+                  Alasan retur terbanyak
+                </p>
+                <div className="mt-3 flex flex-col gap-2.5">
+                  {a.returnReasons!.slice(0, 5).map((r) => (
+                    <div key={r.reason}>
+                      <div className="flex items-center justify-between text-sm">
+                        <span className="min-w-0 truncate">{r.reason}</span>
+                        <span className="ml-2 shrink-0 font-semibold tabular-nums">
+                          {r.qty} unit · {r.count}x
+                        </span>
+                      </div>
+                      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
+                        <div
+                          className="h-full rounded-full bg-amber-500/70"
+                          style={{
+                            width: `${(r.qty / Math.max(...a.returnReasons!.map((x) => x.qty), 1)) * 100}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+            <Card className="rounded-2xl border-border/70 card-soft">
+              <CardContent className="p-4">
+                <p className="text-sm font-semibold">Produk sering diretur</p>
+                <div className="mt-2 flex flex-col gap-2">
+                  {a.returnProducts!.slice(0, 5).map((p) => (
+                    <Link
+                      key={p.productId}
+                      to={`/dashboard/stok/${p.productId}`}
+                      className="flex items-center justify-between text-sm hover:underline"
+                    >
+                      <span className="min-w-0 truncate">{p.name}</span>
+                      <span className="ml-2 shrink-0 text-muted-foreground">
+                        {p.returnInQty + p.returnOutQty} {p.unit} · {p.count}x
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        )}
+      </section>
+
       {/* ===== 3. Operasional ===== */}
       <section className="flex flex-col gap-3">
         <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground">
@@ -802,6 +917,9 @@ function AnalyticsView({ rangeKey }: { rangeKey: string }) {
                 >
                   <span className="absolute -top-5 hidden text-[10px] font-semibold tabular-nums group-hover:block">
                     {d.outQty}
+                    {d.returnQty > 0
+                      ? ` · retur ${d.returnQty}`
+                      : ""}
                   </span>
                   <div
                     className="w-full rounded-t-md bg-primary/70 transition-colors group-hover:bg-primary"
@@ -809,12 +927,24 @@ function AnalyticsView({ rangeKey }: { rangeKey: string }) {
                       height: `${Math.max(4, (d.outQty / maxDaily) * 100)}%`,
                     }}
                   />
+                  {d.returnQty > 0 && (
+                    <div
+                      className="absolute right-0.5 top-0 h-1.5 w-1.5 rounded-full bg-amber-500"
+                      aria-label={`Retur ${d.returnQty} unit`}
+                    />
+                  )}
                   <span className="text-[9px] text-muted-foreground">
                     {d.day.split(" ")[0]}
                   </span>
                 </div>
               ))}
             </div>
+            {a.daily.some((d) => d.returnQty > 0) && (
+              <p className="mt-2 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <span className="inline-block size-1.5 rounded-full bg-amber-500" />
+                titik kuning = ada retur masuk hari itu (arahkan kursor ke batang untuk detail)
+              </p>
+            )}
           </CardContent>
         </Card>
 

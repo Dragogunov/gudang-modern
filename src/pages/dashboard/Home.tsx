@@ -21,6 +21,13 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { Link } from "react-router";
+import { useState } from "react";
+import { useAuth } from "@/hooks/use-auth";
+import {
+  DeleteMovementDialog,
+  EditMovementDialog,
+  MovementRowActions,
+} from "@/components/MovementDialogs";
 
 export default function Home() {
   const products = useQuery(api.warehouse.listProducts, {});
@@ -28,6 +35,12 @@ export default function Home() {
   const recent = useQuery(api.warehouse.listMovements, { limit: 8 });
   const settings = useQuery(api.settings.getAppSettings, {});
   const threshold = settings?.lowStockThreshold ?? 5;
+
+  const { user } = useAuth();
+  const isSupervisor = user?.warehouseRole === "supervisor";
+  type RecentMovement = NonNullable<typeof recent>[number];
+  const [editing, setEditing] = useState<RecentMovement | null>(null);
+  const [deleting, setDeleting] = useState<RecentMovement | null>(null);
 
   const loading =
     products === undefined || todayRange === undefined || recent === undefined;
@@ -229,56 +242,66 @@ export default function Home() {
           <Card className="rounded-2xl border-border/70 card-soft">
             <CardContent className="divide-y divide-border/60 p-0">
               {(recent ?? []).map((m) => (
-                <Link
+                <div
                   key={m._id}
-                  to={`/dashboard/stok/${m.productId}`}
                   className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/40"
                 >
-                  <div
-                    className={
-                      "flex size-9 shrink-0 items-center justify-center rounded-lg " +
-                      (m.type === "in"
-                        ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                        : "bg-rose-500/10 text-rose-600 dark:text-rose-400")
-                    }
+                  <Link
+                    to={`/dashboard/stok/${m.productId}`}
+                    className="flex min-w-0 flex-1 items-center gap-3"
                   >
-                    {m.type === "in" ? (
-                      <ArrowDownLeft className="size-5" />
-                    ) : (
-                      <ArrowUpRight className="size-5" />
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">
-                      {[m.productName, m.productColor, m.productSize]
-                        .filter((x) => x && x !== "-")
-                        .join(" · ")}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      {relativeDayLabel(m.movedAt)} ·{" "}
-                      {m.type === "in" ? "Barang masuk" : "Barang keluar"}
-                      {m.source === "scan" ? " · via scan" : ""}
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <p
+                    <div
                       className={
-                        "text-sm font-bold tabular-nums " +
+                        "flex size-9 shrink-0 items-center justify-center rounded-lg " +
                         (m.type === "in"
-                          ? "text-emerald-600 dark:text-emerald-400"
-                          : "text-rose-600 dark:text-rose-400")
+                          ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                          : "bg-rose-500/10 text-rose-600 dark:text-rose-400")
                       }
                     >
-                      {m.type === "in" ? "+" : "−"}
-                      {m.quantity}
-                    </p>
-                    <p className="text-[11px] text-muted-foreground">
-                      {m.totalHpp !== undefined && m.totalHpp > 0
-                        ? formatRupiahShort(m.totalHpp)
-                        : formatDate(m.movedAt)}
-                    </p>
-                  </div>
-                </Link>
+                      {m.type === "in" ? (
+                        <ArrowDownLeft className="size-5" />
+                      ) : (
+                        <ArrowUpRight className="size-5" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium">
+                        {[m.productName, m.productColor, m.productSize]
+                          .filter((x) => x && x !== "-")
+                          .join(" · ")}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {relativeDayLabel(m.movedAt)} ·{" "}
+                        {m.type === "in" ? "Barang masuk" : "Barang keluar"}
+                        {m.source === "scan" ? " · via scan" : ""}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p
+                        className={
+                          "text-sm font-bold tabular-nums " +
+                          (m.type === "in"
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-rose-600 dark:text-rose-400")
+                        }
+                      >
+                        {m.type === "in" ? "+" : "−"}
+                        {m.quantity}
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {m.totalHpp !== undefined && m.totalHpp > 0
+                          ? formatRupiahShort(m.totalHpp)
+                          : formatDate(m.movedAt)}
+                      </p>
+                    </div>
+                  </Link>
+                  {isSupervisor && (
+                    <MovementRowActions
+                      onEdit={() => setEditing(m)}
+                      onDelete={() => setDeleting(m)}
+                    />
+                  )}
+                </div>
               ))}
             </CardContent>
           </Card>
@@ -302,6 +325,15 @@ export default function Home() {
           </div>
         </CardContent>
       </Card>
+
+      <EditMovementDialog
+        movement={editing}
+        onClose={() => setEditing(null)}
+      />
+      <DeleteMovementDialog
+        movement={deleting}
+        onClose={() => setDeleting(null)}
+      />
     </div>
   );
 }

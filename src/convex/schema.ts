@@ -91,6 +91,12 @@ const schema = defineSchema(
       // Retur
       isReturn: v.optional(v.boolean()), // penanda transaksi retur
       returnReason: v.optional(v.string()), // alasan retur
+      returnDirection: v.optional(
+        v.union(v.literal("customer"), v.literal("supplier")),
+      ), // arah retur (mengisi data lama dari note)
+      // Link batch (untuk type "in" baru) supaya edit/hapus riwayat
+      // tahu batch mana yang harus disesuaikan.
+      batchId: v.optional(v.id("stockBatches")),
       reference: v.optional(v.string()), // no. referensi / resi
       note: v.optional(v.string()),
       movedAt: v.number(), // tanggal transaksi (ms)

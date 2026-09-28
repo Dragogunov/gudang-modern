@@ -247,14 +247,16 @@ export const recordReturn = mutation({
           (a, b) =>
             a.receivedAt - b.receivedAt || a._creationTime - b._creationTime,
         );
+      let targetBatchId: Id<"stockBatches"> | undefined = undefined;
       if (open.length > 0) {
         const target = open[0];
         await ctx.db.patch(target._id, {
           quantity: target.quantity + quantity,
         });
+        targetBatchId = target._id;
       } else {
         // Tidak ada batch terbuka: buat batch retur baru dengan HPP default.
-        await ctx.db.insert("stockBatches", {
+        targetBatchId = await ctx.db.insert("stockBatches", {
           productId,
           quantity,
           initialQuantity: quantity,
@@ -269,7 +271,9 @@ export const recordReturn = mutation({
         type: "in",
         quantity,
         isReturn: true,
+        returnDirection: "customer",
         returnReason: reason?.trim() || undefined,
+        batchId: targetBatchId,
         reference: reference?.trim() || undefined,
         note: "Retur dari pelanggan",
         movedAt: now,
@@ -296,6 +300,7 @@ export const recordReturn = mutation({
         allocations,
         totalHpp,
         isReturn: true,
+        returnDirection: "supplier",
         returnReason: reason?.trim() || undefined,
         reference: reference?.trim() || undefined,
         note: "Retur ke supplier",
@@ -454,10 +459,94 @@ export const getAnalytics = query({
     const sumQty = (arr: typeof period) => arr.reduce((s, m) => s + m.quantity, 0);
     const outQty = sumQty(period);
     const prevOutQty = sumQty(prevPeriod);
-    const returnCount = period.filter((m) => m.isReturn).length;
-    const returnQty = period
-      .filter((m) => m.isReturn)
+
+    /* ---------- Retur: KPI lengkap ---------- */
+    const returnRows = allMovements.filter(
+      (m) => m.isReturn && m.movedAt >= periodStart,
+    );
+    const returnInRows = returnRows.filter((m) => m.type === "in");
+    const returnOutRows = returnRows.filter((m) => m.type === "out");
+    const returnInQty = returnInRows.reduce((s, m) => s + m.quantity, 0);
+    const returnOutQty = returnOutRows.reduce((s, m) => s + m.quantity, 0);
+    const returnOutHpp = returnOutRows.reduce(
+      (s, m) => s + (m.totalHpp ?? 0),
+      0,
+    );
+    const returnCount = returnRows.length;
+    const returnQty = returnInQty + returnOutQty;
+    // Tingkat retur pelanggan: unit kembali dari pelanggan vs unit terjual
+    // (barang keluar non-retur).
+    const salesOutQty = outQty - returnOutQty;
+    const returnRate = salesOutQty > 0 ? (returnInQty / salesOutQty) * 100 : 0;
+    const prevReturnQty = allMovements
+      .filter(
+        (m) =>
+          m.isReturn && m.movedAt >= prevStart && m.movedAt < periodStart,
+      )
       .reduce((s, m) => s + m.quantity, 0);
+
+    // Breakdown per alasan retur
+    const reasonMap = new Map<
+      string,
+      { count: number; qty: number; inQty: number; outQty: number }
+    >();
+    for (const m of returnRows) {
+      const key = m.returnReason?.trim() || "(tanpa alasan)";
+      const e =
+        reasonMap.get(key) ?? { count: 0, qty: 0, inQty: 0, outQty: 0 };
+      e.count += 1;
+      e.qty += m.quantity;
+      if (m.type === "in") e.inQty += m.quantity;
+      else e.outQty += m.quantity;
+      reasonMap.set(key, e);
+    }
+    const returnReasons = Array.from(reasonMap.entries())
+      .map(([reason, v]) => ({ reason, ...v }))
+      .sort((a, b) => b.qty - a.qty);
+
+    // Breakdown per produk retur
+    const productInfo = new Map(products.map((p) => [p._id, p]));
+    const returnProductMap = new Map<
+      Id<"products">,
+      {
+        count: number;
+        returnInQty: number;
+        returnOutQty: number;
+        returnHpp: number;
+      }
+    >();
+    for (const m of returnRows) {
+      const e =
+        returnProductMap.get(m.productId) ??
+        { count: 0, returnInQty: 0, returnOutQty: 0, returnHpp: 0 };
+      e.count += 1;
+      if (m.type === "in") e.returnInQty += m.quantity;
+      else {
+        e.returnOutQty += m.quantity;
+        e.returnHpp += m.totalHpp ?? 0;
+      }
+      returnProductMap.set(m.productId, e);
+    }
+    const returnProducts = Array.from(returnProductMap.entries())
+      .map(([productId, v]) => {
+        const p = productInfo.get(productId);
+        return {
+          productId,
+          name: p
+            ? [p.name, p.color, p.size]
+                .filter((x) => x && x !== "-")
+                .join(" · ")
+            : "(produk dihapus)",
+          code: p?.code ?? "-",
+          unit: p?.unit ?? "pcs",
+          ...v,
+        };
+      })
+      .sort(
+        (a, b) =>
+          b.returnInQty + b.returnOutQty - (a.returnInQty + a.returnOutQty),
+      );
+
     const noRefOut = period.filter(
       (m) => m.type === "out" && !m.reference && !m.isReturn,
     ).length;
@@ -513,12 +602,23 @@ export const getAnalytics = query({
       dayStarts.push(s);
     }
     dayStarts.reverse();
-    const daily: Array<{ day: string; outQty: number; txns: number }> = [];
+    const daily: Array<{
+      day: string;
+      outQty: number;
+      txns: number;
+      returnQty: number;
+    }> = [];
     for (const s of dayStarts) {
       const e = s + 86_400_000;
       const dayRows = allMovements.filter(
         (m) => m.type === "out" && m.movedAt >= s && m.movedAt < e,
       );
+      const dayReturnQty = allMovements
+        .filter(
+          (m) =>
+            m.type === "in" && m.isReturn && m.movedAt >= s && m.movedAt < e,
+        )
+        .reduce((acc, m) => acc + m.quantity, 0);
       daily.push({
         day: new Intl.DateTimeFormat("id-ID", {
           timeZone: "Asia/Jakarta",
@@ -527,6 +627,7 @@ export const getAnalytics = query({
         }).format(s),
         outQty: dayRows.reduce((acc, m) => acc + m.quantity, 0),
         txns: dayRows.length,
+        returnQty: dayReturnQty,
       });
     }
 
@@ -545,6 +646,15 @@ export const getAnalytics = query({
       outHpp,
       returnCount,
       returnQty,
+      returnInCount: returnInRows.length,
+      returnInQty,
+      returnOutCount: returnOutRows.length,
+      returnOutQty,
+      returnOutHpp,
+      returnRate,
+      prevReturnQty,
+      returnReasons,
+      returnProducts,
       noRefOut,
       platforms: Array.from(platformMap.entries()).map(([k, v]) => ({ name: k, ...v })),
       expeditions: Array.from(expeditionMap.entries()).map(([k, v]) => ({ name: k, ...v })),
@@ -595,6 +705,7 @@ export const stockIn = mutation({
       type: "in",
       quantity,
       unitCost: unitCost ?? undefined,
+      batchId, // link ke batch supaya edit/hapus riwayat bisa menyesuaikan stok
       note: note?.trim() || undefined,
       movedAt: receivedAt ?? now,
       createdBy: userId,
@@ -662,6 +773,275 @@ export const stockOut = mutation({
     });
 
     return { movementId, allocations, totalHpp, avgHppOut: totalHpp / quantity };
+  },
+});
+
+/* ----------------- Edit / hapus riwayat (atasan + PIN) ----------------- */
+
+async function hashPin(pin: string, salt: string): Promise<string> {
+  const data = new TextEncoder().encode(`${salt}:${pin}`);
+  const key = await crypto.subtle.importKey(
+    "raw",
+    data,
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      hash: "SHA-256",
+      salt: new TextEncoder().encode(salt),
+      iterations: 100_000,
+    },
+    key,
+    256,
+  );
+  return Array.from(new Uint8Array(bits))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/**
+ * Pastikan pemanggil adalah atasan (supervisor) dengan PIN yang benar.
+ * Dipakai untuk aksi sensitif: edit & hapus riwayat stok.
+ */
+async function requireSupervisorWithPin<
+  Ctx extends { db: QueryCtx["db"] },
+>(ctx: Ctx, pin: string) {
+  const userId = await getAuthUserId(ctx);
+  if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+  const user = await ctx.db.get(userId);
+  if (user?.warehouseRole !== "supervisor") {
+    throw new Error(
+      "Hanya atasan (supervisor) yang dapat mengubah riwayat stok.",
+    );
+  }
+  if (!user.pinHash || !user.pinSalt) {
+    throw new Error("Atasan belum menetapkan PIN. Atur dulu di Pengaturan.");
+  }
+  const hash = await hashPin(pin, user.pinSalt);
+  if (hash !== user.pinHash) throw new Error("PIN salah.");
+  return user;
+}
+
+/**
+ * Ubah riwayat transaksi: jumlah, referensi, catatan, kanal, ekspedisi,
+ * tanggal, dan HPP satuan (barang masuk).
+ *
+ * Stok & FIFO menyesuaikan otomatis:
+ *  - "out": alokasi lama dikembalikan ke batch, lalu FIFO dialokasikan ulang.
+ *  - "in": batch terkait (movement.batchId / pasangan qty+tanggal) & stok
+ *    ikut disesuaikan.
+ * Hanya atasan dengan PIN yang bisa melakukan ini.
+ */
+export const updateMovement = mutation({
+  args: {
+    id: v.id("movements"),
+    quantity: v.optional(v.number()),
+    unitCost: v.optional(v.number()),
+    reference: v.optional(v.string()),
+    note: v.optional(v.string()),
+    platform: v.optional(v.string()),
+    expedition: v.optional(v.string()),
+    movedAt: v.optional(v.number()),
+    pin: v.string(),
+  },
+  handler: async (
+    ctx,
+    {
+      id,
+      quantity,
+      unitCost,
+      reference,
+      note,
+      platform,
+      expedition,
+      movedAt,
+      pin,
+    },
+  ) => {
+    await requireSupervisorWithPin(ctx, pin);
+
+    const m = await ctx.db.get(id);
+    if (!m) throw new Error("Transaksi tidak ditemukan.");
+
+    // Validasi input
+    if (quantity !== undefined && quantity <= 0) {
+      throw new Error("Jumlah harus lebih dari 0.");
+    }
+    if (unitCost !== undefined && unitCost < 0) {
+      throw new Error("HPP tidak boleh negatif.");
+    }
+    if (movedAt !== undefined && movedAt > Date.now() + 60_000) {
+      throw new Error("Tanggal transaksi tidak boleh di masa depan.");
+    }
+
+    const newQty = quantity ?? m.quantity;
+    const qtyChanged = newQty !== m.quantity;
+    const dateChanged = movedAt !== undefined && movedAt !== m.movedAt;
+
+    if (m.type === "out") {
+      if (unitCost !== undefined) {
+        throw new Error(
+          "HPP barang keluar dihitung otomatis dari FIFO — tidak bisa diubah langsung.",
+        );
+      }
+
+      // 1. Kembalikan alokasi lama ke batch masing-masing.
+      if (m.allocations) {
+        for (const a of m.allocations) {
+          const batch = await ctx.db.get(a.batchId);
+          if (!batch) continue;
+          await ctx.db.patch(batch._id, {
+            quantity: batch.quantity + a.quantity,
+          });
+        }
+      }
+
+      // 2. Alokasikan ulang FIFO dengan jumlah baru (stok sudah pulih
+      //    lewat langkah 1, jadi alokasi selalu diulang agar konsisten).
+      const allocations = await allocateFifo(ctx, m.productId, newQty);
+      let totalHpp = 0;
+      for (const a of allocations) {
+        const batch = await ctx.db.get(a.batchId);
+        if (!batch) continue;
+        totalHpp += a.quantity * (batch.unitCost ?? 0);
+        await ctx.db.patch(batch._id, {
+          quantity: batch.quantity - a.quantity,
+        });
+      }
+
+      await ctx.db.patch(id, {
+        ...(qtyChanged ? { quantity: newQty } : {}),
+        allocations,
+        totalHpp,
+        ...(reference !== undefined
+          ? { reference: reference.trim() || undefined }
+          : {}),
+        ...(note !== undefined ? { note: note.trim() || undefined } : {}),
+        ...(platform !== undefined
+          ? { platform: platform.trim() || undefined }
+          : {}),
+        ...(expedition !== undefined
+          ? { expedition: expedition.trim() || undefined }
+          : {}),
+        ...(dateChanged ? { movedAt: movedAt as number } : {}),
+      });
+
+      return { ok: true as const, totalHpp };
+    }
+
+    // ---- type "in" ----
+    const batch =
+      (m.batchId ? await ctx.db.get(m.batchId) : undefined) ??
+      (await ctx.db
+        .query("stockBatches")
+        .withIndex("by_product", (q) => q.eq("productId", m.productId))
+        .collect()
+        .then((rows) =>
+          rows.find(
+            (b) =>
+              b.receivedAt === m.movedAt && b.initialQuantity === m.quantity,
+          ),
+        ));
+
+    if (batch) {
+      const qtyDiff = newQty - m.quantity;
+      if (batch.quantity + qtyDiff < 0) {
+        throw new Error(
+          "Batch stok sudah terpakai (FIFO) — pengurangan ini akan membuat stok negatif. Gunakan stock opname untuk koreksi.",
+        );
+      }
+      const costChanged =
+        unitCost !== undefined && unitCost !== (batch.unitCost ?? 0);
+      await ctx.db.patch(batch._id, {
+        quantity: batch.quantity + qtyDiff,
+        initialQuantity: batch.initialQuantity + qtyDiff,
+        ...(costChanged ? { unitCost } : {}),
+        ...(dateChanged ? { receivedAt: movedAt as number } : {}),
+      });
+    } else if (qtyChanged) {
+      // Batch tidak ditemukan (mis. sudah habis terpakai FIFO):
+      // buat batch penyesuaian supaya stok tetap konsisten.
+      await ctx.db.insert("stockBatches", {
+        productId: m.productId,
+        quantity: newQty,
+        initialQuantity: newQty,
+        unitCost: unitCost ?? m.unitCost,
+        receivedAt: movedAt ?? m.movedAt,
+        note: "Penyesuaian edit riwayat",
+      });
+    }
+
+    await ctx.db.patch(id, {
+      ...(qtyChanged ? { quantity: newQty } : {}),
+      ...(unitCost !== undefined ? { unitCost } : {}),
+      ...(reference !== undefined
+        ? { reference: reference.trim() || undefined }
+        : {}),
+      ...(note !== undefined ? { note: note.trim() || undefined } : {}),
+      ...(dateChanged ? { movedAt: movedAt as number } : {}),
+    });
+
+    return { ok: true as const };
+  },
+});
+
+/**
+ * Hapus riwayat transaksi dan kembalikan efeknya ke stok:
+ *  - "out" → alokasi FIFO dikembalikan ke batch (stok bertambah lagi).
+ *  - "in" → batch terkait dikurangi/dihapus (stok berkurang).
+ * Riwayat retur juga bisa dihapus dengan pola yang sama.
+ * Hanya atasan dengan PIN yang bisa melakukan ini.
+ */
+export const deleteMovement = mutation({
+  args: { id: v.id("movements"), pin: v.string() },
+  handler: async (ctx, { id, pin }) => {
+    await requireSupervisorWithPin(ctx, pin);
+
+    const m = await ctx.db.get(id);
+    if (!m) throw new Error("Transaksi tidak ditemukan.");
+
+    if (m.type === "out") {
+      // Kembalikan barang sesuai alokasi FIFO ke batch asalnya.
+      if (m.allocations) {
+        for (const a of m.allocations) {
+          const batch = await ctx.db.get(a.batchId);
+          if (!batch) continue;
+          await ctx.db.patch(batch._id, {
+            quantity: batch.quantity + a.quantity,
+          });
+        }
+      }
+    } else {
+      // Barang masuk: kurangi batch terkait. Bila batch jadi kosong,
+      // hapus agar tidak menumpuk.
+      const batch =
+        (m.batchId ? await ctx.db.get(m.batchId) : undefined) ??
+        (await ctx.db
+          .query("stockBatches")
+          .withIndex("by_product", (q) => q.eq("productId", m.productId))
+          .collect()
+          .then((rows) =>
+            rows.find(
+              (b) =>
+                b.receivedAt === m.movedAt &&
+                b.initialQuantity === m.quantity,
+            ),
+          ));
+      if (batch) {
+        const remaining = batch.quantity - m.quantity;
+        if (remaining > 0) {
+          await ctx.db.patch(batch._id, { quantity: remaining });
+        } else {
+          await ctx.db.delete(batch._id);
+        }
+      }
+    }
+
+    await ctx.db.delete(id);
+    return { ok: true as const };
   },
 });
 

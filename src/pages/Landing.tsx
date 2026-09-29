@@ -122,7 +122,7 @@ export default function Landing() {
               to="/auth"
               className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-border bg-card px-7 text-base font-semibold text-foreground transition-colors hover:bg-accent sm:w-auto card-soft"
             >
-              Coba sebagai Tamu
+              Daftar Akun Baru
             </Link>
           </div>
 

@@ -13,6 +13,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ImageUpload } from "@/components/ImageUpload";
 import { formatRupiah, formatRupiahShort } from "@/lib/warehouse";
 import { useMutation, useQuery } from "convex/react";
 import {
@@ -148,9 +149,17 @@ export default function Stok() {
                   to={`/dashboard/stok/${p._id}`}
                   className="flex w-full items-center gap-3 px-4 py-3.5 text-left"
                 >
-                  <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                    <Boxes className="size-5" />
-                  </div>
+                  {p.imageUrl ? (
+                    <img
+                      src={p.imageUrl}
+                      alt={p.name}
+                      className="size-10 shrink-0 rounded-xl object-cover"
+                    />
+                  ) : (
+                    <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                      <Boxes className="size-5" />
+                    </div>
+                  )}
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-semibold">
                       {p.name}
@@ -508,9 +517,13 @@ function AddProductDialog({
   const [unit, setUnit] = useState("pcs");
   const [defaultCost, setDefaultCost] = useState("");
   const [sellingPrice, setSellingPrice] = useState("");
+  const [pendingStorageId, setPendingStorageId] = useState<
+    import("@/convex/_generated/dataModel").Id<"_storage"> | null
+  >(null);
   const [saving, setSaving] = useState(false);
 
   const upsertProduct = useMutation(api.warehouse.upsertProduct);
+  const setProductImage = useMutation(api.warehouse.setProductImage);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -525,6 +538,9 @@ function AddProductDialog({
         defaultCost: defaultCost ? Number(defaultCost) : undefined,
         sellingPrice: sellingPrice ? Number(sellingPrice) : undefined,
       });
+      if (pendingStorageId) {
+        await setProductImage({ id: res.id, storageId: pendingStorageId });
+      }
       toast.success("Produk tersimpan. Lanjutkan dengan barang masuk.");
       onClose();
       return { id: res.id };
@@ -551,6 +567,14 @@ function AddProductDialog({
           }}
           className="flex flex-col gap-4"
         >
+          <div className="grid gap-1.5">
+            <Label>Foto produk (opsional)</Label>
+            <ImageUpload
+              label="foto produk"
+              onUploaded={(storageId) => setPendingStorageId(storageId)}
+              onCleared={() => setPendingStorageId(null)}
+            />
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-1.5">
               <Label htmlFor="p-code">Kode produk *</Label>

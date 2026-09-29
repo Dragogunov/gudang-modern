@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { useMutation, useQuery } from "convex/react";
 import { Html5Qrcode } from "html5-qrcode";
 import {
@@ -18,6 +19,7 @@ import {
   Plus,
   ScanLine,
   ShoppingCart,
+  Store,
   Trash2,
   X,
 } from "lucide-react";
@@ -55,30 +57,97 @@ export function parseScanEntry(raw: string): { code: string; qty?: number } {
 }
 
 /**
+ * Kenali baris "Label: Nilai" / "Label = Nilai" / "Label - Nilai" untuk
+ * Platform & Ekspedisi pada QR resi baru. Label boleh dipisah spasi.
+ */
+function parseLabelValue(
+  line: string,
+): { label: string; value: string } | null {
+  const m = line.match(/^([A-Za-z][A-Za-z /_-]{1,31}?)\s*[:=\-]\s*(.+)$/);
+  if (!m) return null;
+  return { label: m[1].trim().toLowerCase(), value: m[2].trim() };
+}
+
+function labelKind(label: string): "platform" | "expedition" | null {
+  if (
+    /^(platform|kanal|channel|marketplace|sales\s*channel|saluran)/.test(label)
+  ) {
+    return "platform";
+  }
+  if (
+    /^(ekspedisi|expedition|kurir|courier|pengiriman|shipping|jasa\s*kirim)/.test(
+      label,
+    )
+  ) {
+    return "expedition";
+  }
+  return null;
+}
+
+/**
  * Parse isi QR/barcode utuh (bisa multi-baris) menjadi daftar entri
- * {kode, qty}. Baris berisi angka saja menjadi qty untuk kode di
- * atasnya:
+ * {kode, qty} + info Platform & Ekspedisi bila ada di QR resi.
+ * Baris angka saja menjadi qty untuk kode di atasnya:
  *   AZN-001
  *   3
  *   AZN-002 x2
+ * Format resi baru (fleksibel — huruf besar/kecil & pemisah longgar):
+ *   Platform: Shopee        ·  Ekspedisi = JNE
+ *   Kanal - TikTok Shop     ·  Kurir: SiCepat
+ *   Platform: Shopee | Ekspedisi: JNE | AZN-001 x3   (satu baris)
  */
-export function parseScanPayload(
-  decoded: string,
-): Array<{ code: string; qty?: number }> {
+export function parseScanPayload(decoded: string): {
+  entries: Array<{ code: string; qty?: number }>;
+  platform?: string;
+  expedition?: string;
+} {
   const lines = decoded
     .split(/[\n,;]+/)
     .map((l) => l.trim())
     .filter(Boolean);
-  const out: Array<{ code: string; qty?: number }> = [];
+  const entries: Array<{ code: string; qty?: number }> = [];
+  let platform: string | undefined;
+  let expedition: string | undefined;
+
   for (const line of lines) {
-    if (/^\d+$/.test(line) && out.length > 0) {
-      const last = out[out.length - 1];
+    // Satu baris berisi beberapa bagian: "Platform: X | Ekspedisi: Y | KODE x3"
+    if (line.includes("|")) {
+      const parts = line.split("|").map((p) => p.trim()).filter(Boolean);
+      const anyLabel = parts.some((p) => {
+        const lv = parseLabelValue(p);
+        return lv !== null && labelKind(lv.label) !== null;
+      });
+      if (anyLabel) {
+        for (const p of parts) {
+          const lv = parseLabelValue(p);
+          if (!lv) continue;
+          const kind = labelKind(lv.label);
+          if (kind === "platform" && !platform) platform = lv.value;
+          else if (kind === "expedition" && !expedition) expedition = lv.value;
+        }
+        continue;
+      }
+    }
+    const lv = parseLabelValue(line);
+    if (lv) {
+      const kind = labelKind(lv.label);
+      if (kind === "platform" && !platform) {
+        platform = lv.value;
+        continue;
+      }
+      if (kind === "expedition" && !expedition) {
+        expedition = lv.value;
+        continue;
+      }
+    }
+    if (/^\d+$/.test(line) && entries.length > 0) {
+      const last = entries[entries.length - 1];
       if (last.qty === undefined) last.qty = parseInt(line, 10);
       continue;
     }
-    out.push(parseScanEntry(line));
+    entries.push(parseScanEntry(line));
   }
-  return out;
+  return { entries, platform, expedition };
 }
 
 type CartItem = {
@@ -101,6 +170,11 @@ export default function Scan() {
     Array<{ code: string; qty: number }>
   >([]);
   const [cart, setCart] = useState<CartItem[]>([]);
+  // Platform & ekspedisi transaksi keluar ini — bisa terisi otomatis dari
+  // QR resi baru ("Platform: Shopee", "Ekspedisi: JNE") dan tetap bisa
+  // diganti manual lewat selector di keranjang.
+  const [platform, setPlatform] = useState("");
+  const [expedition, setExpedition] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [lastOut, setLastOut] = useState<{
@@ -119,6 +193,15 @@ export default function Scan() {
     headCode ? { code: headCode } : "skip",
   );
   const today = useQuery(api.warehouse.todayRange, {});
+  const appSettings = useQuery(api.settings.getAppSettings, {});
+  const PLATFORMS = appSettings?.platforms ?? [];
+  const EXPEDITIONS = appSettings?.expeditions ?? [];
+
+  const chipCls = (active: boolean) =>
+    "rounded-full border px-3 py-1 text-xs font-medium transition-colors " +
+    (active
+      ? "border-primary bg-primary text-primary-foreground"
+      : "border-border bg-card text-muted-foreground hover:text-foreground");
 
   const stopScanner = useCallback(async () => {
     const s = scannerRef.current;
@@ -230,9 +313,11 @@ export default function Scan() {
           const last = lastScanRef.current;
           if (last.code === decoded && now - last.at < 2000) return;
           lastScanRef.current = { code: decoded, at: now };
-          // QR berisi beberapa kode produk (bisa disertai qty), dipisah
-          // baris/koma/titik-koma. Contoh: "AZN-001 x3, AZN-002".
-          const entries = parseScanPayload(decoded);
+          // QR berisi beberapa kode produk (disertai qty) plus info
+          // Platform & Ekspedisi dari resi baru, dipisah baris/koma/
+          // titik-koma. Contoh: "Platform: Shopee\nEkspedisi: JNE\nAZN-001 x3".
+          const { entries, platform: qrPlatform, expedition: qrExpedition } =
+            parseScanPayload(decoded);
           if (entries.length > 1) {
             const withQty = entries.filter((e) => e.qty !== undefined).length;
             toast.success(
@@ -240,6 +325,15 @@ export default function Scan() {
                 ? `${entries.length} kode terbaca dari QR (${withQty} disertai jumlah)`
                 : `${entries.length} kode terbaca dari QR`,
             );
+          }
+          if (qrPlatform) setPlatform(qrPlatform);
+          if (qrExpedition) setExpedition(qrExpedition);
+          if (qrPlatform || qrExpedition) {
+            toast.message("Platform & ekspedisi terisi dari QR", {
+              description: [qrPlatform, qrExpedition]
+                .filter(Boolean)
+                .join(" · "),
+            });
           }
           entries.forEach((e) => addEntryToCart(e));
         },
@@ -264,7 +358,11 @@ export default function Scan() {
     e.preventDefault();
     const raw = manualCode.trim();
     if (!raw) return;
-    parseScanPayload(raw).forEach((e) => addEntryToCart(e));
+    const { entries, platform: qrPlatform, expedition: qrExpedition } =
+      parseScanPayload(raw);
+    if (qrPlatform) setPlatform(qrPlatform);
+    if (qrExpedition) setExpedition(qrExpedition);
+    entries.forEach((e) => addEntryToCart(e));
     setManualCode("");
   };
 
@@ -293,6 +391,8 @@ export default function Scan() {
           productId: item.productId,
           quantity: item.qty,
           source: "scan",
+          platform: platform || undefined,
+          expedition: expedition || undefined,
         });
         totalHpp += res.totalHpp;
         totalQty += item.qty;
@@ -322,7 +422,8 @@ export default function Scan() {
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Pindai beberapa produk sekaligus — cocok untuk pesanan lebih dari
-          satu varian. QR berisi banyak kode dan jumlah (qty) juga didukung.
+          satu varian. QR berisi banyak kode, jumlah (qty), serta Platform
+          & Ekspedisi dari resi baru juga didukung.
         </p>
         {today && (
           <p className="mt-2 text-xs font-medium text-muted-foreground">
@@ -598,6 +699,90 @@ export default function Scan() {
                 keranjang atau kurangi jumlahnya.
               </p>
             )}
+
+            {/* Platform & Ekspedisi — prefill dari QR resi, bisa diubah */}
+            <Card className="mt-3 rounded-2xl border-border/70 card-soft">
+              <CardContent className="p-4">
+                <p className="flex items-center gap-1.5 text-sm font-semibold">
+                  <Store className="size-4 text-primary" />
+                  Platform &amp; Ekspedisi
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Terisi otomatis dari QR resi (bila ada) dan berlaku untuk
+                  semua item di keranjang — tetap bisa diganti manual.
+                </p>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <Label className="text-xs font-medium">
+                      Platform / kanal
+                    </Label>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {PLATFORMS.map((pl) => (
+                        <button
+                          key={pl}
+                          type="button"
+                          onClick={() =>
+                            setPlatform((v) => (v === pl ? "" : pl))
+                          }
+                          className={chipCls(platform === pl)}
+                        >
+                          {pl}
+                        </button>
+                      ))}
+                      {platform && !PLATFORMS.includes(platform) && (
+                        <button
+                          type="button"
+                          onClick={() => setPlatform("")}
+                          className={chipCls(true)}
+                          title="Klik untuk hapus"
+                        >
+                          {platform} (dari QR)
+                          <X className="ml-0.5 inline size-3" />
+                        </button>
+                      )}
+                      {PLATFORMS.length === 0 && !platform && (
+                        <span className="text-xs text-muted-foreground">
+                          Atur daftar di Pengaturan → Kanal.
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <Label className="text-xs font-medium">Ekspedisi</Label>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {EXPEDITIONS.map((ex) => (
+                        <button
+                          key={ex}
+                          type="button"
+                          onClick={() =>
+                            setExpedition((v) => (v === ex ? "" : ex))
+                          }
+                          className={chipCls(expedition === ex)}
+                        >
+                          {ex}
+                        </button>
+                      ))}
+                      {expedition && !EXPEDITIONS.includes(expedition) && (
+                        <button
+                          type="button"
+                          onClick={() => setExpedition("")}
+                          className={chipCls(true)}
+                          title="Klik untuk hapus"
+                        >
+                          {expedition} (dari QR)
+                          <X className="ml-0.5 inline size-3" />
+                        </button>
+                      )}
+                      {EXPEDITIONS.length === 0 && !expedition && (
+                        <span className="text-xs text-muted-foreground">
+                          Atur daftar di Pengaturan → Kanal.
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
 
             <Button
               className="mt-4 h-12 w-full gap-2 text-base font-semibold"

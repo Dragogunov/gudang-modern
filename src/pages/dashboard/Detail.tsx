@@ -14,6 +14,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ImageUpload } from "@/components/ImageUpload";
 import {
   formatDateTime,
   formatRupiah,
@@ -104,6 +105,13 @@ export default function Detail() {
             <ChevronLeft className="size-3.5" />
             Kembali ke Stok
           </Link>
+          {p.imageUrl && (
+            <img
+              src={p.imageUrl}
+              alt={productLabel(p)}
+              className="mb-3 size-24 rounded-2xl border border-border/60 object-cover shadow-sm"
+            />
+          )}
           <h1 className="truncate text-2xl font-bold tracking-tight sm:text-3xl">
             {productLabel(p)}
           </h1>
@@ -408,6 +416,7 @@ function ProductEditDialog({
     unit: string;
     defaultCost?: number;
     sellingPrice?: number;
+    imageUrl?: string;
   };
   onClose: () => void;
 }) {
@@ -422,9 +431,14 @@ function ProductEditDialog({
   const [sellingPrice, setSellingPrice] = useState(
     product.sellingPrice ? String(product.sellingPrice) : "",
   );
+  const [pendingStorageId, setPendingStorageId] = useState<Id<"_storage"> | null>(
+    null,
+  );
+  const [removeImage, setRemoveImage] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const upsertProduct = useMutation(api.warehouse.upsertProduct);
+  const setProductImage = useMutation(api.warehouse.setProductImage);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -440,6 +454,11 @@ function ProductEditDialog({
         defaultCost: defaultCost ? Number(defaultCost) : undefined,
         sellingPrice: sellingPrice ? Number(sellingPrice) : undefined,
       });
+      if (pendingStorageId) {
+        await setProductImage({ id: product._id, storageId: pendingStorageId });
+      } else if (removeImage) {
+        await setProductImage({ id: product._id, storageId: undefined });
+      }
       toast.success("Perubahan tersimpan.");
       onClose();
     } catch (err) {
@@ -459,6 +478,21 @@ function ProductEditDialog({
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <div className="grid gap-1.5">
+            <Label>Foto produk</Label>
+            <ImageUpload
+              label="foto produk"
+              initialUrl={removeImage ? undefined : product.imageUrl}
+              onUploaded={(storageId) => {
+                setPendingStorageId(storageId);
+                setRemoveImage(false);
+              }}
+              onCleared={() => {
+                setPendingStorageId(null);
+                setRemoveImage(true);
+              }}
+            />
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-1.5">
               <Label htmlFor="e-code">Kode produk *</Label>

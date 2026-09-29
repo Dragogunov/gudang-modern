@@ -1,5 +1,16 @@
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -15,11 +26,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ImageUpload } from "@/components/ImageUpload";
 import { formatRupiah } from "@/lib/warehouse";
 import { useAction, useMutation, useQuery } from "convex/react";
 import {
   AlertTriangle,
   Archive,
+  Ban,
   Boxes,
   Crown,
   DatabaseZap,
@@ -32,7 +45,9 @@ import {
   Plus,
   RefreshCw,
   Search,
+  ShieldCheck,
   Store,
+  Trash2,
   Truck,
   UserRound,
   Users,
@@ -49,6 +64,7 @@ type ProductRow = {
   color: string;
   size: string;
   unit: string;
+  imageUrl?: string;
   stock: number;
   batchCount: number;
   avgHpp: number;
@@ -261,6 +277,8 @@ function AccountTab() {
   const setPin = useMutation(api.settings.setPin);
   const clearPin = useMutation(api.settings.clearPin);
   const verifyPin = useMutation(api.settings.verifyPin);
+  const setProfileImage = useMutation(api.users.setProfileImage);
+  const clearProfileImage = useMutation(api.users.clearProfileImage);
 
   const [name, setName] = useState(user?.name ?? "");
   const [email, setEmail] = useState(user?.email ?? "");
@@ -323,16 +341,58 @@ function AccountTab() {
     }
   };
 
+  const initials = (user?.name || user?.email || "?")
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() ?? "")
+    .join("");
+
   return (
     <div className="flex flex-col gap-4">
       <Card className="rounded-2xl border-border/70 card-soft">
         <CardContent className="p-4">
-          <p className="text-sm font-semibold">Nama akun</p>
+          <p className="text-sm font-semibold">Profil &amp; foto akun</p>
           <p className="mt-0.5 text-xs text-muted-foreground">
             Nama ini tampil di riwayat transaksi sebagai petugas yang
-            mencatat.
+            mencatat. Foto profil langsung tersimpan saat dipilih.
           </p>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+
+          <div className="mt-4 flex items-center gap-4">
+            <Avatar className="size-14 border border-border/70">
+              {user?.image ? (
+                <AvatarImage src={user.image} alt="Foto profil" />
+              ) : null}
+              <AvatarFallback className="bg-accent text-accent-foreground">
+                {initials || <UserRound className="size-5" />}
+              </AvatarFallback>
+            </Avatar>
+            <ImageUpload
+              label="foto profil"
+              initialUrl={user?.image}
+              onUploaded={async (storageId) => {
+                try {
+                  await setProfileImage({ storageId });
+                  toast.success("Foto profil diperbarui.");
+                } catch (err) {
+                  toast.error(
+                    err instanceof Error
+                      ? err.message
+                      : "Gagal menyimpan foto profil.",
+                  );
+                }
+              }}
+              onCleared={async () => {
+                try {
+                  await clearProfileImage({});
+                  toast.success("Foto profil dihapus.");
+                } catch {
+                  toast.error("Gagal menghapus foto profil.");
+                }
+              }}
+            />
+          </div>
+
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
             <div className="grid gap-1.5">
               <Label htmlFor="acc-name">Nama tampilan</Label>
               <Input
@@ -441,6 +501,9 @@ function AccountTab() {
 function TeamTab() {
   const team = useQuery(api.warehouse.listTeam, {});
   const setUserRoleWithPin = useMutation(api.settings.setUserRoleWithPin);
+  const blockUser = useMutation(api.users.blockUser);
+  const unblockUser = useMutation(api.users.unblockUser);
+  const deleteUser = useMutation(api.users.deleteUser);
   const { user } = useAuth();
 
   const [pinDialog, setPinDialog] = useState<{
@@ -450,6 +513,18 @@ function TeamTab() {
   } | null>(null);
   const [pin, setPin] = useState("");
   const [saving, setSaving] = useState(false);
+
+  const [blockTarget, setBlockTarget] = useState<{
+    userId: Id<"users">;
+    userName: string;
+    blocked: boolean;
+  } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    userId: Id<"users">;
+    userName: string;
+  } | null>(null);
+  const [confirmText, setConfirmText] = useState("");
+  const [acting, setActing] = useState(false);
 
   const handleRoleChange = async () => {
     if (!pinDialog) return;
@@ -476,12 +551,50 @@ function TeamTab() {
     }
   };
 
+  const handleToggleBlock = async () => {
+    if (!blockTarget) return;
+    setActing(true);
+    try {
+      if (blockTarget.blocked) {
+        await unblockUser({ userId: blockTarget.userId });
+        toast.success(`${blockTarget.userName} bisa masuk kembali.`);
+      } else {
+        await blockUser({ userId: blockTarget.userId });
+        toast.success(
+          `${blockTarget.userName} diblokir — sesinya ditendang & tidak bisa masuk.`,
+        );
+      }
+      setBlockTarget(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menyimpan.");
+    } finally {
+      setActing(false);
+    }
+  };
+
+  const handleDeleteUser = async () => {
+    if (!deleteTarget || confirmText !== "HAPUS") return;
+    setActing(true);
+    try {
+      await deleteUser({ userId: deleteTarget.userId });
+      toast.success(
+        `Akun ${deleteTarget.userName} dihapus permanen beserta akses loginnya.`,
+      );
+      setDeleteTarget(null);
+      setConfirmText("");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menghapus.");
+    } finally {
+      setActing(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-4">
       <p className="px-1 text-sm text-muted-foreground">
-        Pegawai dapat menginput stok dan memindai barang keluar. Atasan
-        mendapat akses laporan, analitik, dan persetujuan penyesuaian stok.
-        Perubahan peran wajib dikonfirmasi dengan PIN atasan.
+        Akun baru otomatis berperan <b>pegawai</b>. Hanya atasan yang bisa
+        mengubah peran (wajib PIN), memblokir, atau menghapus akun. Pegawai
+        yang diblokir langsung ditendang dari aplikasi.
       </p>
       {team === undefined ? (
         <div className="flex flex-col gap-3">
@@ -492,52 +605,125 @@ function TeamTab() {
       ) : (
         <Card className="rounded-2xl border-border/70 card-soft">
           <CardContent className="divide-y divide-border/60 p-0">
-            {team.map((u) => (
-              <div key={u._id} className="flex items-center gap-3 px-4 py-3">
-                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
-                  <Users className="size-4" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">
-                    {u.name || u.email || "Pengguna tanpa nama"}
-                    {u.isAnonymous && (
-                      <span className="text-muted-foreground"> (tamu)</span>
-                    )}
-                  </p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {u.email || "—"}
-                  </p>
-                </div>
-                <div className="flex items-center gap-1 rounded-lg border border-border/70 p-0.5">
-                  {(["staff", "supervisor"] as const).map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      disabled={u._id === user?._id}
+            {team.map((u) => {
+              const isSelf = u._id === user?._id;
+              const initials = (u.name || u.email || "?")
+                .split(/\s+/)
+                .slice(0, 2)
+                .map((w) => w[0]?.toUpperCase() ?? "")
+                .join("");
+              return (
+                <div key={u._id} className="flex items-center gap-3 px-4 py-3">
+                  <Avatar className="size-9 border border-border/60">
+                    {u.image ? (
+                      <AvatarImage src={u.image} alt={u.name ?? "anggota"} />
+                    ) : null}
+                    <AvatarFallback className="bg-accent text-[11px] font-semibold text-accent-foreground">
+                      {initials || <Users className="size-4" />}
+                    </AvatarFallback>
+                  </Avatar>
+                  <div className="min-w-0 flex-1">
+                    <p className="flex items-center gap-1.5 truncate text-sm font-medium">
+                      {u.name || u.email || "Pengguna tanpa nama"}
+                      {isSelf && (
+                        <span className="text-xs font-normal text-muted-foreground">
+                          (Anda)
+                        </span>
+                      )}
+                      {u.warehouseRole === "supervisor" && (
+                        <Badge className="bg-amber-500/15 text-amber-700 hover:bg-amber-500/15 dark:text-amber-400">
+                          <Crown className="size-2.5" />
+                          Atasan
+                        </Badge>
+                      )}
+                      {u.blocked && (
+                        <Badge variant="destructive" className="gap-1">
+                          <Ban className="size-2.5" />
+                          Diblokir
+                        </Badge>
+                      )}
+                    </p>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {u.email || "—"}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1 rounded-lg border border-border/70 p-0.5">
+                    {(["staff", "supervisor"] as const).map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        disabled={isSelf}
+                        className={
+                          "rounded-md px-2.5 py-1 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 " +
+                          (u.warehouseRole === r
+                            ? "bg-primary text-primary-foreground"
+                            : "text-muted-foreground hover:text-foreground")
+                        }
+                        onClick={() =>
+                          setPinDialog({
+                            userId: u._id,
+                            userName: u.name || u.email || "anggota ini",
+                            role: r,
+                          })
+                        }
+                      >
+                        {r === "staff" ? "Pegawai" : "Atasan"}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-0.5">
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      aria-label={u.blocked ? "Buka blokir" : "Blokir akun"}
+                      title={u.blocked ? "Buka blokir" : "Blokir akun"}
+                      disabled={isSelf}
                       className={
-                        "rounded-md px-2.5 py-1 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 " +
-                        (u.warehouseRole === r
-                          ? "bg-primary text-primary-foreground"
-                          : "text-muted-foreground hover:text-foreground")
+                        "size-8 " +
+                        (u.blocked
+                          ? "text-emerald-600 hover:text-emerald-700 dark:text-emerald-400"
+                          : "text-muted-foreground hover:text-amber-600 dark:hover:text-amber-400")
                       }
                       onClick={() =>
-                        setPinDialog({
+                        setBlockTarget({
                           userId: u._id,
-                          userName: u.name || u.email || "anggota ini",
-                          role: r,
+                          userName: u.name || u.email || "akun ini",
+                          blocked: u.blocked,
                         })
                       }
                     >
-                      {r === "staff" ? "Pegawai" : "Atasan"}
-                    </button>
-                  ))}
+                      {u.blocked ? (
+                        <ShieldCheck className="size-4" />
+                      ) : (
+                        <Ban className="size-4" />
+                      )}
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      aria-label="Hapus akun"
+                      title="Hapus akun permanen"
+                      disabled={isSelf}
+                      className="size-8 text-muted-foreground hover:text-destructive disabled:opacity-50"
+                      onClick={() => {
+                        setConfirmText("");
+                        setDeleteTarget({
+                          userId: u._id,
+                          userName: u.name || u.email || "akun ini",
+                        });
+                      }}
+                    >
+                      <Trash2 className="size-4" />
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </CardContent>
         </Card>
       )}
 
+      {/* Dialog konfirmasi PIN perubahan peran */}
       <Dialog
         open={pinDialog !== null}
         onOpenChange={(o) => !o && setPinDialog(null)}
@@ -574,6 +760,105 @@ function TeamTab() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Dialog blokir / buka blokir */}
+      <AlertDialog
+        open={blockTarget !== null}
+        onOpenChange={(o) => !o && setBlockTarget(null)}
+      >
+        <AlertDialogContent className="rounded-2xl sm:max-w-sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2">
+              {blockTarget?.blocked ? (
+                <>
+                  <ShieldCheck className="size-4 text-emerald-600" />
+                  Buka Blokir Akun?
+                </>
+              ) : (
+                <>
+                  <Ban className="size-4 text-amber-600" />
+                  Blokir Akun Ini?
+                </>
+              )}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {blockTarget?.blocked
+                ? `${blockTarget.userName} akan bisa masuk kembali dengan email & kata sandinya.`
+                : `${blockTarget?.userName} akan langsung ditendang dari aplikasi dan tidak bisa masuk sampai blokirnya dibuka. Riwayat transaksinya tetap ada.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={acting}>Batal</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                e.preventDefault();
+                void handleToggleBlock();
+              }}
+              disabled={acting}
+              className={
+                blockTarget?.blocked
+                  ? ""
+                  : "bg-amber-600 text-white hover:bg-amber-700"
+              }
+            >
+              {acting && <Loader2 className="size-4 animate-spin" />}
+              {blockTarget?.blocked ? "Buka Blokir" : "Blokir"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Dialog hapus akun (ketik HAPUS) */}
+      <AlertDialog
+        open={deleteTarget !== null}
+        onOpenChange={(o) => {
+          if (!o) {
+            setDeleteTarget(null);
+            setConfirmText("");
+          }
+        }}
+      >
+        <AlertDialogContent className="rounded-2xl sm:max-w-sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2 text-destructive">
+              <Trash2 className="size-4" />
+              Hapus Akun Permanen?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Akun <b>{deleteTarget?.userName}</b> akan dihapus: ia tidak bisa
+              masuk lagi dan emailnya tidak bisa dipakai daftar ulang. Riwayat
+              transaksinya tetap tersimpan (tanpa nama petugas). Tindakan ini
+              tidak bisa dibatalkan.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="grid gap-1.5">
+            <Label htmlFor="del-user-confirm">
+              Ketik <span className="font-mono font-semibold">HAPUS</span>{" "}
+              untuk konfirmasi
+            </Label>
+            <Input
+              id="del-user-confirm"
+              value={confirmText}
+              onChange={(e) => setConfirmText(e.target.value)}
+              placeholder="HAPUS"
+            />
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={acting}>Batal</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                e.preventDefault();
+                void handleDeleteUser();
+              }}
+              disabled={acting || confirmText !== "HAPUS"}
+              className="bg-destructive text-white hover:bg-destructive/90"
+            >
+              {acting && <Loader2 className="size-4 animate-spin" />}
+              Hapus Permanen
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
@@ -583,6 +868,7 @@ function TeamTab() {
 function ChannelTab() {
   const settings = useQuery(api.settings.getAppSettings, {});
   const saveChannelOptions = useMutation(api.settings.saveChannelOptions);
+
   const [platforms, setPlatforms] = useState<string[] | null>(null);
   const [expeditions, setExpeditions] = useState<string[] | null>(null);
   const [newPlatform, setNewPlatform] = useState("");
@@ -595,37 +881,97 @@ function ChannelTab() {
   const th =
     threshold !== null ? threshold : String(settings?.lowStockThreshold ?? 5);
 
-  const save = async () => {
+  /**
+   * Simpan langsung setiap perubahan (tambah/hapus chip, ubah batas stok).
+   * Hanya field yang berubah yang dikirim — backend mempertahankan nilai
+   * lain, sehingga perubahan tidak pernah hilang lagi setelah refresh.
+   */
+  const commit = async (
+    patch:
+      | { platforms: string[] }
+      | { expeditions: string[] }
+      | { lowStockThreshold: number },
+  ) => {
     setSaving(true);
     try {
-      await saveChannelOptions({
-        platforms: p,
-        expeditions: e,
-        lowStockThreshold: parseInt(th, 10) || 0,
-      });
-      toast.success("Preferensi tersimpan.");
-      setPlatforms(null);
-      setExpeditions(null);
-      setThreshold(null);
-    } catch {
-      toast.error("Gagal menyimpan.");
+      await saveChannelOptions(patch);
+      return true;
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Gagal menyimpan preferensi.",
+      );
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
+  const addPlatform = async () => {
+    const v = newPlatform.trim();
+    if (!v || p.includes(v)) return;
+    const next = [...p, v];
+    setPlatforms(next);
+    setNewPlatform("");
+    if (await commit({ platforms: next })) {
+      toast.success(`Platform "${v}" tersimpan.`);
+    }
+  };
+
+  const removePlatform = async (item: string) => {
+    const next = p.filter((x) => x !== item);
+    setPlatforms(next);
+    if (await commit({ platforms: next })) {
+      toast.success(`Platform "${item}" dihapus.`);
+    }
+  };
+
+  const addExpedition = async () => {
+    const v = newExpedition.trim();
+    if (!v || e.includes(v)) return;
+    const next = [...e, v];
+    setExpeditions(next);
+    setNewExpedition("");
+    if (await commit({ expeditions: next })) {
+      toast.success(`Ekspedisi "${v}" tersimpan.`);
+    }
+  };
+
+  const removeExpedition = async (item: string) => {
+    const next = e.filter((x) => x !== item);
+    setExpeditions(next);
+    if (await commit({ expeditions: next })) {
+      toast.success(`Ekspedisi "${item}" dihapus.`);
+    }
+  };
+
+  const commitThreshold = async () => {
+    const n = parseInt(th, 10);
+    if (!Number.isFinite(n) || n < 0) return;
+    if (n === (settings?.lowStockThreshold ?? 5)) return;
+    if (await commit({ lowStockThreshold: n })) {
+      toast.success("Batas minimum stok tersimpan.");
+    }
+  };
+
   return (
     <div className="flex flex-col gap-4">
-      <p className="px-1 text-sm text-muted-foreground">
+      <p className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
         Daftar ini menjadi pilihan chip saat mencatat barang keluar via scan
         maupun manual.
+        {saving && (
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
+            <Loader2 className="size-3 animate-spin" />
+            menyimpan…
+          </span>
+        )}
       </p>
 
       <ChipListEditor
         title="Platform / kanal penjualan"
         icon={<Store className="size-4 text-primary" />}
         items={p}
-        onChange={setPlatforms}
+        onAdd={() => void addPlatform()}
+        onRemove={(item) => void removePlatform(item)}
         newValue={newPlatform}
         onNewValue={setNewPlatform}
         placeholder="mis. Lazada"
@@ -634,7 +980,8 @@ function ChannelTab() {
         title="Ekspedisi"
         icon={<Truck className="size-4 text-primary" />}
         items={e}
-        onChange={setExpeditions}
+        onAdd={() => void addExpedition()}
+        onRemove={(item) => void removeExpedition(item)}
         newValue={newExpedition}
         onNewValue={setNewExpedition}
         placeholder="mis. Ninja Van"
@@ -648,7 +995,7 @@ function ChannelTab() {
           </p>
           <p className="mt-0.5 text-xs text-muted-foreground">
             Varian dengan stok ≤ angka ini muncul di peringatan stok menipis
-            di Beranda dan Laporan.
+            di Beranda dan Laporan. Tersimpan otomatis setelah angka diubah.
           </p>
           <div className="mt-3 flex items-center gap-2">
             <Input
@@ -657,17 +1004,13 @@ function ChannelTab() {
               min={0}
               value={th}
               onChange={(e) => setThreshold(e.target.value)}
+              onBlur={() => void commitThreshold()}
               className="w-28"
             />
             <span className="text-sm text-muted-foreground">unit</span>
           </div>
         </CardContent>
       </Card>
-
-      <Button onClick={save} disabled={saving} className="self-start gap-2">
-        {saving && <Loader2 className="size-4 animate-spin" />}
-        Simpan Preferensi
-      </Button>
     </div>
   );
 }
@@ -676,7 +1019,8 @@ function ChipListEditor({
   title,
   icon,
   items,
-  onChange,
+  onAdd,
+  onRemove,
   newValue,
   onNewValue,
   placeholder,
@@ -684,18 +1028,12 @@ function ChipListEditor({
   title: string;
   icon: React.ReactNode;
   items: string[];
-  onChange: (items: string[]) => void;
+  onAdd: () => void;
+  onRemove: (item: string) => void;
   newValue: string;
   onNewValue: (v: string) => void;
   placeholder?: string;
 }) {
-  const add = () => {
-    const v = newValue.trim();
-    if (!v || items.includes(v)) return;
-    onChange([...items, v]);
-    onNewValue("");
-  };
-
   return (
     <Card className="rounded-2xl border-border/70 card-soft">
       <CardContent className="p-4">
@@ -713,7 +1051,7 @@ function ChipListEditor({
               <button
                 type="button"
                 aria-label={`Hapus ${item}`}
-                onClick={() => onChange(items.filter((x) => x !== item))}
+                onClick={() => onRemove(item)}
                 className="text-muted-foreground hover:text-destructive"
               >
                 <X className="size-3" />
@@ -731,12 +1069,12 @@ function ChipListEditor({
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
-                add();
+                onAdd();
               }
             }}
             placeholder={placeholder ?? "Tambah baru…"}
           />
-          <Button variant="outline" onClick={add} className="gap-1.5">
+          <Button variant="outline" onClick={onAdd} className="gap-1.5">
             <Plus className="size-4" />
             Tambah
           </Button>
@@ -933,7 +1271,6 @@ function SupplierTab() {
 function CatalogManager() {
   const [search, setSearch] = useState("");
   const [addOpen, setAddOpen] = useState(false);
-  const [editFor, setEditFor] = useState<ProductRow | null>(null);
   const [seeding, setSeeding] = useState(false);
 
   const products = useQuery(api.warehouse.listProducts, {});
@@ -1032,9 +1369,17 @@ function CatalogManager() {
               className="rounded-2xl border-border/70 card-soft"
             >
               <CardContent className="flex flex-wrap items-center gap-3 p-4">
-                <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                  <Boxes className="size-5" />
-                </div>
+                {p.imageUrl ? (
+                  <img
+                    src={p.imageUrl}
+                    alt={p.name}
+                    className="size-10 shrink-0 rounded-xl object-cover"
+                  />
+                ) : (
+                  <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                    <Boxes className="size-5" />
+                  </div>
+                )}
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold">
                     {p.name}
@@ -1102,15 +1447,18 @@ function ProductFormDialog({
   const [unit, setUnit] = useState("pcs");
   const [defaultCost, setDefaultCost] = useState("");
   const [sellingPrice, setSellingPrice] = useState("");
+  const [pendingStorageId, setPendingStorageId] =
+    useState<Id<"_storage"> | null>(null);
   const [saving, setSaving] = useState(false);
 
   const upsertProduct = useMutation(api.warehouse.upsertProduct);
+  const setProductImage = useMutation(api.warehouse.setProductImage);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
-      await upsertProduct({
+      const res = await upsertProduct({
         code,
         name,
         color,
@@ -1119,6 +1467,12 @@ function ProductFormDialog({
         defaultCost: defaultCost ? Number(defaultCost) : undefined,
         sellingPrice: sellingPrice ? Number(sellingPrice) : undefined,
       });
+      if (pendingStorageId) {
+        await setProductImage({
+          id: res.id,
+          storageId: pendingStorageId,
+        });
+      }
       toast.success("Produk baru tersimpan.");
       onClose();
     } catch (err) {
@@ -1138,6 +1492,14 @@ function ProductFormDialog({
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <div className="grid gap-1.5">
+            <Label>Foto produk (opsional)</Label>
+            <ImageUpload
+              label="foto produk"
+              onUploaded={(storageId) => setPendingStorageId(storageId)}
+              onCleared={() => setPendingStorageId(null)}
+            />
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-1.5">
               <Label htmlFor="a-code">Kode produk *</Label>

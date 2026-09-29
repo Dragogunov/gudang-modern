@@ -43,6 +43,105 @@ export function lastNMonthsRange(n: number): { start: number; end: number } {
   return { start, end };
 }
 
+/* ------------- Filter periode: preset / bulan / rentang ------------- */
+
+export const MONTH_NAMES_ID = [
+  "Januari",
+  "Februari",
+  "Maret",
+  "April",
+  "Mei",
+  "Juni",
+  "Juli",
+  "Agustus",
+  "September",
+  "Oktober",
+  "November",
+  "Desember",
+] as const;
+
+/**
+ * Ubah key filter periode menjadi rentang [start, end) ms epoch (WIB).
+ * Format key:
+ *  - "1" / "7" / "30"  → N hari terakhir (termasuk hari ini)
+ *  - "month"           → bulan kalender berjalan (mulai tgl 1 WIB)
+ *  - "m:YYYY-MM"       → bulan kalender tertentu
+ *  - "c:START-END"     → rentang kustom ms (end eksklusif)
+ *  - "all"             → tanpa batas (sejak epoch)
+ */
+export function periodRangeFromKey(key: string): { start: number; end: number } {
+  if (key.startsWith("m:")) {
+    const [y, m] = key.slice(2).split("-").map(Number);
+    if (Number.isFinite(y) && Number.isFinite(m) && m >= 1 && m <= 12) {
+      // WIB = UTC+7 → midnight WIB tanggal 1 = 17:00 UTC hari sebelumnya.
+      return {
+        start: Date.UTC(y, m - 1, 1) - 7 * 60 * 60 * 1000,
+        end: Date.UTC(y, m, 1) - 7 * 60 * 60 * 1000,
+      };
+    }
+  }
+  if (key.startsWith("c:")) {
+    const [s, e] = key.slice(2).split("-").map(Number);
+    if (Number.isFinite(s) && Number.isFinite(e) && e > s) {
+      return { start: s, end: e };
+    }
+  }
+  if (key === "all") {
+    return { start: 0, end: Date.now() + 60_000 };
+  }
+  if (key === "month") {
+    const nowKey = localDateKey(Date.now());
+    const [y, m] = nowKey.split("-").map(Number);
+    return {
+      start: Date.UTC(y, m - 1, 1) - 7 * 60 * 60 * 1000,
+      end: Date.now() + 60_000,
+    };
+  }
+  return lastNDaysRange(Number(key) || 7);
+}
+
+/** Label manusiawi untuk key filter periode (mis. "September 2026"). */
+export function periodLabelFromKey(key: string): string {
+  if (key === "all") return "Semua periode";
+  if (key === "1") return "Hari ini";
+  if (key === "month") return "Bulan ini";
+  if (key === "7") return "7 hari terakhir";
+  if (key === "30") return "30 hari terakhir";
+  if (key.startsWith("m:")) {
+    const [y, m] = key.slice(2).split("-").map(Number);
+    return `${MONTH_NAMES_ID[(m ?? 1) - 1]} ${y}`;
+  }
+  if (key.startsWith("c:")) {
+    const { start, end } = periodRangeFromKey(key);
+    return `${formatDate(start)} — ${formatDate(end - 1)} (WIB)`;
+  }
+  const { start } = periodRangeFromKey(key);
+  return `${key} hari terakhir · sejak ${formatDate(start)}`;
+}
+
+/**
+ * Argumen untuk query getAnalytics dari key filter periode.
+ * Rentang kustom dipakai bila ada; preset lama tetap days/months
+ * (memakai perhitungan WIB di server).
+ */
+export function analyticsArgsFromKey(key: string): {
+  days?: number;
+  months?: number;
+  startDate?: number;
+  endDate?: number;
+} {
+  if (key.startsWith("m:") || key.startsWith("c:")) {
+    const r = periodRangeFromKey(key);
+    return { startDate: r.start, endDate: r.end };
+  }
+  if (key === "month") return { months: 1 };
+  if (key === "all") {
+    // "Semua periode" → rentang kustom sejak epoch sampai sekarang.
+    return { startDate: 0, endDate: Date.now() + 60_000 };
+  }
+  return { days: Number(key) || 7 };
+}
+
 export function formatDateTime(ms: number): string {
   return new Intl.DateTimeFormat("id-ID", {
     timeZone: "Asia/Jakarta",

@@ -15,10 +15,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { PeriodFilter } from "@/components/PeriodFilter";
 import {
   formatDateTime,
   formatRupiah,
   formatRupiahShort,
+  periodLabelFromKey,
+  periodRangeFromKey,
   relativeDayLabel,
 } from "@/lib/warehouse";
 import { useMutation, useQuery } from "convex/react";
@@ -341,8 +344,12 @@ export default function Defect() {
 /* ----------------------- Kartu stok defect ----------------------- */
 
 function DefectMovementList() {
+  const [rangeKey, setRangeKey] = useState<string>("month");
+  const range = useMemo(() => periodRangeFromKey(rangeKey), [rangeKey]);
   const movements = useQuery(api.warehouse.listDefectMovements, {
-    limit: 120,
+    startDate: range.start,
+    endDate: range.end,
+    limit: 300,
   });
   const deleteDefectMovement = useMutation(api.warehouse.deleteDefectMovement);
   const [deleteTarget, setDeleteTarget] = useState<DefectMovement | null>(
@@ -386,6 +393,15 @@ function DefectMovementList() {
 
   return (
     <>
+      <div className="flex flex-col gap-2">
+        <PeriodFilter value={rangeKey} onChange={setRangeKey} showAll />
+        <p className="text-xs text-muted-foreground">
+          Periode aktif:{" "}
+          <span className="font-medium text-foreground">
+            {periodLabelFromKey(rangeKey)}
+          </span>
+        </p>
+      </div>
       {movements === undefined ? (
         <div className="flex flex-col gap-3">
           {Array.from({ length: 5 }).map((_, i) => (
@@ -395,7 +411,7 @@ function DefectMovementList() {
       ) : movements.length === 0 ? (
         <Card className="rounded-2xl border-dashed border-border/70 card-soft">
           <CardContent className="p-10 text-center text-sm text-muted-foreground">
-            Belum ada pergerakan defect.
+            Belum ada pergerakan defect pada periode ini.
           </CardContent>
         </Card>
       ) : (

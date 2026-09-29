@@ -22,6 +22,12 @@ import {
 } from "@/lib/warehouse";
 import { useAuth } from "@/hooks/use-auth";
 import { useMutation, useQuery } from "convex/react";
+import { PeriodFilter } from "@/components/PeriodFilter";
+import {
+  analyticsArgsFromKey,
+  periodLabelFromKey,
+  periodRangeFromKey,
+} from "@/lib/warehouse";
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -74,25 +80,20 @@ const REASONS = [
   "Lainnya",
 ];
 
-const PERIODS = [
-  { key: "1", label: "Hari ini", days: 1 },
-  { key: "7", label: "7 hari", days: 7 },
-  { key: "30", label: "30 hari", days: 30 },
-  { key: "month", label: "Bulan ini", months: 1 },
-] as const;
-
 export default function Retur() {
   const [tab, setTab] = useState<"catat" | "riwayat" | "ringkasan">("catat");
-  const [rangeKey, setRangeKey] = useState<string>("7");
+  const [rangeKey, setRangeKey] = useState<string>("month");
+  const range = useMemo(() => periodRangeFromKey(rangeKey), [rangeKey]);
 
   const products = useQuery(api.warehouse.listProducts, {});
   const returns = useQuery(api.warehouse.listMovements, {
-    limit: 300,
+    startDate: range.start,
+    endDate: range.end,
+    limit: 500,
   });
   const recordReturn = useMutation(api.warehouse.recordReturn);
 
-  const analyticsArgs =
-    rangeKey === "month" ? { months: 1 } : { days: Number(rangeKey) || 7 };
+  const analyticsArgs = analyticsArgsFromKey(rangeKey);
   const analytics = useQuery(
     api.warehouse.getAnalytics,
     tab === "ringkasan" ? analyticsArgs : "skip",
@@ -410,6 +411,13 @@ export default function Retur() {
         </div>
       ) : (
         <>
+          <PeriodFilter value={rangeKey} onChange={setRangeKey} showAll />
+          <p className="text-xs text-muted-foreground">
+            Menampilkan retur pada:{" "}
+            <span className="font-medium text-foreground">
+              {periodLabelFromKey(rangeKey)}
+            </span>
+          </p>
           {returns === undefined ? (
             <Skeleton className="h-40 rounded-2xl" />
           ) : returnRows.length === 0 ? (
@@ -417,7 +425,7 @@ export default function Retur() {
               <CardContent className="flex flex-col items-center gap-2 p-10 text-center">
                 <RotateCcw className="size-6 text-muted-foreground" />
                 <p className="text-sm text-muted-foreground">
-                  Belum ada retur yang tercatat.
+                  Belum ada retur pada periode ini.
                 </p>
               </CardContent>
             </Card>
@@ -804,7 +812,7 @@ function ReturnDeleteDialog({
 
 type ReturnAnalytics = {
   periodDays: number;
-  periodMode?: "days" | "month";
+  periodMode?: "days" | "month" | "custom";
   outQty: number;
   prevOutQty: number;
   returnCount: number;
@@ -856,7 +864,12 @@ function SummaryReturn({
   }
 
   const isMonth = analytics.periodMode === "month";
-  const label = isMonth ? "bulan ini" : `${analytics.periodDays} hari`;
+  const isCustomMode = analytics.periodMode === "custom";
+  const label = isMonth
+    ? "bulan ini"
+    : isCustomMode
+      ? periodLabelFromKey(rangeKey).toLowerCase()
+      : `${analytics.periodDays} hari`;
   const delta =
     analytics.prevReturnQty > 0
       ? ((analytics.returnQty - analytics.prevReturnQty) /
@@ -873,19 +886,7 @@ function SummaryReturn({
   return (
     <div className="flex flex-col gap-5">
       {/* Pilihan periode */}
-      <Tabs value={rangeKey} onValueChange={onRangeChange}>
-        <TabsList className="h-10 w-full sm:w-auto">
-          {PERIODS.map((r) => (
-            <TabsTrigger
-              key={r.key}
-              value={r.key}
-              className="flex-1 sm:flex-none"
-            >
-              {r.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
+      <PeriodFilter value={rangeKey} onChange={onRangeChange} />
 
       {/* KPI utama */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

@@ -19,11 +19,16 @@ import {
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useAuth } from "@/hooks/use-auth";
+import { PeriodFilter } from "@/components/PeriodFilter";
 import {
   DeleteMovementDialog,
   EditMovementDialog,
   MovementRowActions,
 } from "@/components/MovementDialogs";
+import {
+  periodLabelFromKey,
+  periodRangeFromKey,
+} from "@/lib/warehouse";
 
 type Movement = {
   _id: string;
@@ -52,9 +57,13 @@ export default function Riwayat() {
   const { user } = useAuth();
   const isSupervisor = user?.warehouseRole === "supervisor";
   const [type, setType] = useState<"all" | "in" | "out">("all");
+  const [rangeKey, setRangeKey] = useState<string>("month");
+  const range = useMemo(() => periodRangeFromKey(rangeKey), [rangeKey]);
   const movements = useQuery(api.warehouse.listMovements, {
     type: type === "all" ? undefined : type,
-    limit: 150,
+    startDate: range.start,
+    endDate: range.end,
+    limit: 500,
   });
 
   const [editing, setEditing] = useState<Movement | null>(null);
@@ -85,22 +94,32 @@ export default function Riwayat() {
         </p>
       </div>
 
-      <Tabs
-        value={type}
-        onValueChange={(v) => setType(v as "all" | "in" | "out")}
-      >
-        <TabsList className="h-10 w-full sm:w-auto">
-          <TabsTrigger value="all" className="flex-1 sm:flex-none">
-            Semua
-          </TabsTrigger>
-          <TabsTrigger value="in" className="flex-1 sm:flex-none">
-            Masuk
-          </TabsTrigger>
-          <TabsTrigger value="out" className="flex-1 sm:flex-none">
-            Keluar
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
+      {/* Filter periode + jenis transaksi */}
+      <div className="flex flex-col gap-3">
+        <PeriodFilter value={rangeKey} onChange={setRangeKey} showAll />
+        <Tabs
+          value={type}
+          onValueChange={(v) => setType(v as "all" | "in" | "out")}
+        >
+          <TabsList className="h-10 w-full sm:w-auto">
+            <TabsTrigger value="all" className="flex-1 sm:flex-none">
+              Semua
+            </TabsTrigger>
+            <TabsTrigger value="in" className="flex-1 sm:flex-none">
+              Masuk
+            </TabsTrigger>
+            <TabsTrigger value="out" className="flex-1 sm:flex-none">
+              Keluar
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <p className="text-xs text-muted-foreground">
+          Periode aktif:{" "}
+          <span className="font-medium text-foreground">
+            {periodLabelFromKey(rangeKey)}
+          </span>
+        </p>
+      </div>
 
       {movements === undefined ? (
         <div className="flex flex-col gap-3">

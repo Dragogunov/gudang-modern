@@ -15,7 +15,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { formatDateTime } from "@/lib/warehouse";
+import { PeriodFilter } from "@/components/PeriodFilter";
+import {
+  formatDateTime,
+  periodLabelFromKey,
+  periodRangeFromKey,
+} from "@/lib/warehouse";
 import { useMutation, useQuery } from "convex/react";
 import {
   CheckCircle2,
@@ -82,12 +87,21 @@ export default function Opname() {
     [opnames],
   );
 
+  const [histRangeKey, setHistRangeKey] = useState<string>("all");
+  const histRange = useMemo(
+    () => periodRangeFromKey(histRangeKey),
+    [histRangeKey],
+  );
   const historyOpnames = useMemo(
     () =>
       (opnames ?? [])
         .filter((o) => o.status === "applied" || o.status === "cancelled")
+        .filter((o) => {
+          const t = o.appliedAt ?? o._creationTime ?? 0;
+          return t >= histRange.start && t < histRange.end;
+        })
         .sort((a, b) => (b.appliedAt ?? 0) - (a.appliedAt ?? 0)),
-    [opnames],
+    [opnames, histRange],
   );
 
   const handleStart = async (productId: Id<"products">) => {
@@ -218,12 +232,21 @@ export default function Opname() {
         </>
       ) : (
         <>
+          <div className="flex flex-col gap-2">
+            <PeriodFilter value={histRangeKey} onChange={setHistRangeKey} />
+            <p className="text-xs text-muted-foreground">
+              Periode aktif:{" "}
+              <span className="font-medium text-foreground">
+                {periodLabelFromKey(histRangeKey)}
+              </span>
+            </p>
+          </div>
           {opnames === undefined ? (
             <Skeleton className="h-40 rounded-2xl" />
           ) : historyOpnames.length === 0 ? (
             <Card className="rounded-2xl border-dashed border-border/70 card-soft">
               <CardContent className="p-10 text-center text-sm text-muted-foreground">
-                Belum ada riwayat opname yang selesai.
+                Belum ada riwayat opname pada periode ini.
               </CardContent>
             </Card>
           ) : (

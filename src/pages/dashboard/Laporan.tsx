@@ -18,7 +18,9 @@ import {
   formatRupiah,
   formatRupiahShort,
   buildWhatsAppStockReport,
-  lastNDaysRange,
+  periodRangeFromKey,
+  analyticsArgsFromKey,
+  periodLabelFromKey,
 } from "@/lib/warehouse";
 import { useQuery } from "convex/react";
 import {
@@ -46,6 +48,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
+import { PeriodFilter } from "@/components/PeriodFilter";
 import { Link } from "react-router";
 import { toast } from "sonner";
 
@@ -65,13 +68,6 @@ type Movement = {
   totalHpp?: number;
 };
 
-const RANGES = [
-  { key: "1", label: "Hari ini", days: 1 },
-  { key: "7", label: "7 hari", days: 7 },
-  { key: "30", label: "30 hari", days: 30 },
-  { key: "month", label: "Bulan ini", months: 1 },
-] as const;
-
 export default function Laporan() {
   const { user, isLoading } = useAuth();
   const isSupervisor = user?.warehouseRole === "supervisor";
@@ -80,9 +76,10 @@ export default function Laporan() {
     "laporan" | "analitik" | "harga" | "defect"
   >("laporan");
 
+  // Rentang dari key filter (preset hari / bulan ini / bulan tertentu /
+  // rentang kustom / semua periode) — WIB.
   const range = useMemo(() => {
-    const r = RANGES.find((x) => x.key === rangeKey) ?? RANGES[1];
-    if ("months" in r) {
+    if (rangeKey === "month") {
       const [y, m] = new Intl.DateTimeFormat("en-CA", {
         timeZone: "Asia/Jakarta",
         year: "numeric",
@@ -94,13 +91,13 @@ export default function Laporan() {
       // Tanggal 1 pukul 00:00 WIB bulan berjalan → 17:00 UTC hari sebelumnya.
       return { start: Date.UTC(y, m - 1, 1) - 7 * 60 * 60 * 1000, end: Date.now() + 60_000 };
     }
-    return lastNDaysRange(r.days);
+    return periodRangeFromKey(rangeKey);
   }, [rangeKey]);
 
   const movements = useQuery(
     api.warehouse.listMovements,
     isSupervisor
-      ? { startDate: range.start, endDate: range.end, limit: 500 }
+      ? { startDate: range.start, endDate: range.end, limit: 1000 }
       : "skip",
   );
   const products = useQuery(
@@ -249,22 +246,15 @@ export default function Laporan() {
         </Tabs>
       </div>
 
-      {/* Range filter + export */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Tabs value={rangeKey} onValueChange={setRangeKey}>
-          <TabsList className="h-10 w-full sm:w-auto">
-            {RANGES.map((r) => (
-              <TabsTrigger
-                key={r.key}
-                value={r.key}
-                className="flex-1 sm:flex-none"
-              >
-                {r.label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-        <DailyExportButton products={products ?? []} />
+      {/* Filter periode + ekspor */}
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <PeriodFilter value={rangeKey} onChange={setRangeKey} />
+          <DailyExportButton products={products ?? []} />
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Periode aktif: <span className="font-medium text-foreground">{periodLabelFromKey(rangeKey)}</span>
+        </p>
       </div>
 
       {tab === "harga" ? (
@@ -387,7 +377,7 @@ export default function Laporan() {
             />
 
             <p className="text-center text-xs text-muted-foreground">
-              Periode: {formatDate(range.start)} — {formatDate(Date.now())} (WIB)
+              Periode: {periodLabelFromKey(rangeKey)} (WIB)
             </p>
           </>
         )
@@ -714,7 +704,7 @@ function PricingView() {
 type Analytics = {
   periodDays: number;
   prevPeriodDays?: number;
-  periodMode?: "days" | "month";
+  periodMode?: "days" | "month" | "custom";
   stockHealth: Array<{
     productId: string;
     name: string;
@@ -770,11 +760,12 @@ type Analytics = {
 };
 
 function AnalyticsView({ rangeKey }: { rangeKey: string }) {
-  // rangeKey "month" → periode bulan kalender (panjangnya mengikuti
-  // kalender asli); sisanya angka hari.
-  const args =
-    rangeKey === "month" ? { months: 1 } : { days: Number(rangeKey) || 7 };
-  const analytics = useQuery(api.warehouse.getAnalytics, args);
+  // Preset hari memakai days/months (dihitung WIB di server); bulan
+  // tertentu, rentang kustom & "semua" memakai startDate/endDate.
+  const analytics = useQuery(
+    api.warehouse.getAnalytics,
+    analyticsArgsFromKey(rangeKey),
+  );
 
   if (analytics === undefined) {
     return (
@@ -788,7 +779,12 @@ function AnalyticsView({ rangeKey }: { rangeKey: string }) {
 
   const a = analytics as Analytics;
   const isMonth = a.periodMode === "month";
-  const keluarLabel = isMonth ? "bulan ini" : `${a.periodDays} hari`;
+  const isCustom = a.periodMode === "custom";
+  const keluarLabel = isMonth
+    ? "bulan ini"
+    : isCustom
+      ? periodLabelFromKey(rangeKey).toLowerCase()
+      : `${a.periodDays} hari`;
   const delta =
     a.prevOutQty > 0
       ? ((a.outQty - a.prevOutQty) / a.prevOutQty) * 100
@@ -1497,7 +1493,7 @@ function BreakdownCard({
 
 type DefectAnalytics = {
   periodDays: number;
-  periodMode?: "days" | "month";
+  periodMode?: "days" | "month" | "custom";
   defect: {
     stockQty: number;
     stockValue: number;
@@ -1537,9 +1533,10 @@ function DefectView({
   rangeKey: string;
   onRangeChange: (k: string) => void;
 }) {
-  const args =
-    rangeKey === "month" ? { months: 1 } : { days: Number(rangeKey) || 7 };
-  const analytics = useQuery(api.warehouse.getAnalytics, args);
+  const analytics = useQuery(
+    api.warehouse.getAnalytics,
+    analyticsArgsFromKey(rangeKey),
+  );
 
   if (analytics === undefined) {
     return (
@@ -1567,20 +1564,7 @@ function DefectView({
 
   return (
     <div className="flex flex-col gap-5">
-      <Tabs value={rangeKey} onValueChange={onRangeChange}>
-        <TabsList className="h-10 w-full sm:w-auto">
-          {[
-            { k: "1", l: "Hari ini" },
-            { k: "7", l: "7 hari" },
-            { k: "30", l: "30 hari" },
-            { k: "month", l: "Bulan ini" },
-          ].map(({ k, l }) => (
-            <TabsTrigger key={k} value={k} className="flex-1 sm:flex-none">
-              {l}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
+      <PeriodFilter value={rangeKey} onChange={onRangeChange} />
 
       {/* KPI utama */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

@@ -571,8 +571,14 @@ function wibDayStart(offsetDays: number): number {
  *    asli — Desember = 31 hari, Februari = 28/29 hari, dst).
  */
 export const getAnalytics = query({
-  args: { days: v.optional(v.number()), months: v.optional(v.number()) },
-  handler: async (ctx, { days, months }) => {
+  args: {
+    days: v.optional(v.number()),
+    months: v.optional(v.number()),
+    // Rentang kustom (WIB, end eksklusif). Mengabaikan days/months.
+    startDate: v.optional(v.number()),
+    endDate: v.optional(v.number()),
+  },
+  handler: async (ctx, { days, months, startDate, endDate }) => {
     const now = Date.now();
 
     // Pukul 00:00 WIB pada tanggal 1, `monthsBack` bulan yang lalu.
@@ -592,14 +598,38 @@ export const getAnalytics = query({
       Math.round((wibMonthStart(monthsBack - 1) - wibMonthStart(monthsBack)) / 86_400_000);
 
     const useMonths = months !== undefined;
-    const periodDays = useMonths ? wibDaysInMonth(0) : (days ?? 7);
-    const periodStart = useMonths ? wibMonthStart(0) : wibDayStart(periodDays - 1);
-    const prevStart = useMonths ? wibMonthStart(1) : wibDayStart(periodDays * 2 - 1);
-    const prevPeriodDays = useMonths ? wibDaysInMonth(1) : periodDays;
+    // Mode rentang kustom: periode, perbandingan periode sebelumnya
+    // (panjang sama, tepat sebelumnya), dan batas atas mengikuti endDate.
+    const hasCustom =
+      startDate !== undefined && endDate !== undefined && endDate > startDate;
+    const customLen = hasCustom
+      ? Math.max(1, Math.round((endDate - startDate) / 86_400_000))
+      : 0;
+    const periodDays = hasCustom
+      ? customLen
+      : useMonths
+        ? wibDaysInMonth(0)
+        : (days ?? 7);
+    const periodStart = hasCustom
+      ? startDate
+      : useMonths
+        ? wibMonthStart(0)
+        : wibDayStart(periodDays - 1);
+    const periodEnd = hasCustom ? endDate : now + 60_000;
+    const prevStart = hasCustom
+      ? startDate - (endDate - startDate)
+      : useMonths
+        ? wibMonthStart(1)
+        : wibDayStart(periodDays * 2 - 1);
+    const prevPeriodDays = hasCustom
+      ? periodDays
+      : useMonths
+        ? wibDaysInMonth(1)
+        : periodDays;
 
     const allMovements = await ctx.db
       .query("movements")
-      .withIndex("by_date", (q) => q.gte("movedAt", prevStart).lt("movedAt", now + 60_000))
+      .withIndex("by_date", (q) => q.gte("movedAt", prevStart).lt("movedAt", periodEnd))
       .collect();
     const products = await ctx.db.query("products").collect();
     const batches = await ctx.db.query("stockBatches").collect();
@@ -689,7 +719,9 @@ export const getAnalytics = query({
     const outOfStock = stockHealth.filter((x) => x.stock === 0);
 
     /* ---------- 2. Aktivitas Barang Keluar ---------- */
-    const period = allMovements.filter((m) => m.movedAt >= periodStart && m.type === "out");
+    const period = allMovements.filter(
+      (m) => m.movedAt >= periodStart && m.movedAt < periodEnd && m.type === "out",
+    );
     const prevPeriod = allMovements.filter(
       (m) => m.movedAt >= prevStart && m.movedAt < periodStart && m.type === "out",
     );
@@ -699,7 +731,8 @@ export const getAnalytics = query({
 
     /* ---------- Retur: KPI lengkap ---------- */
     const returnRows = allMovements.filter(
-      (m) => m.isReturn && m.movedAt >= periodStart,
+      (m) =>
+        m.isReturn && m.movedAt >= periodStart && m.movedAt < periodEnd,
     );
     const returnInRows = returnRows.filter((m) => m.type === "in");
     const returnOutRows = returnRows.filter((m) => m.type === "out");
@@ -792,7 +825,7 @@ export const getAnalytics = query({
     const allDefectBatches = await ctx.db.query("defectBatches").collect();
     const allDefectMovements = await ctx.db.query("defectMovements").collect();
     const defectPeriod = allDefectMovements.filter(
-      (m) => m.movedAt >= periodStart,
+      (m) => m.movedAt >= periodStart && m.movedAt < periodEnd,
     );
     const defectInRows = defectPeriod.filter((m) => m.type === "in");
     const defectOutRows = defectPeriod.filter((m) => m.type === "out");
@@ -905,7 +938,10 @@ export const getAnalytics = query({
       .reduce((s, m) => s + m.quantity, 0);
     // Rasio defect: defect masuk vs total barang masuk (normal + defect).
     const periodInQty = allMovements
-      .filter((m) => m.movedAt >= periodStart && m.type === "in")
+      .filter(
+        (m) =>
+          m.movedAt >= periodStart && m.movedAt < periodEnd && m.type === "in",
+      )
       .reduce((s, m) => s + m.quantity, 0);
     const defectInRatio =
       periodInQty + defectInQty > 0
@@ -963,10 +999,13 @@ export const getAnalytics = query({
     // Mode hari: N hari terakhir. Mode bulan: dari tanggal 1 bulan ini
     // sampai hari ini (panjangnya otomatis mengikuti kalender).
     const dayStarts: number[] = [];
-    for (let i = 0; i < 400; i++) {
+    // Grafik harian: maksimum 120 hari terakhir dalam periode (agar mode
+    // "Semua periode"/rentang panjang tetap ringan digambar).
+    for (let i = 0; i < 800; i++) {
       const s = wibDayStart(i);
-      if (useMonths ? s < periodStart : i >= periodDays) break;
-      dayStarts.push(s);
+      if (s < periodStart) break;
+      if (s < periodEnd && periodEnd - s <= 120 * 86_400_000)
+        dayStarts.push(s);
     }
     dayStarts.reverse();
     const daily: Array<{
@@ -1024,7 +1063,11 @@ export const getAnalytics = query({
     return {
       periodDays,
       prevPeriodDays,
-      periodMode: useMonths ? ("month" as const) : ("days" as const),
+      periodMode: hasCustom
+        ? ("custom" as const)
+        : useMonths
+          ? ("month" as const)
+          : ("days" as const),
       stockHealth,
       totalValue,
       pricingKpis,
@@ -1910,9 +1953,19 @@ export const listDefectMovements = query({
     productId: v.optional(v.id("products")),
     type: v.optional(v.union(v.literal("in"), v.literal("out"))),
     limit: v.optional(v.number()),
+    startDate: v.optional(v.number()),
+    endDate: v.optional(v.number()),
   },
-  handler: async (ctx, { productId, type, limit }) => {
-    let rows = await ctx.db.query("defectMovements").collect();
+  handler: async (ctx, { productId, type, limit, startDate, endDate }) => {
+    let rows =
+      startDate !== undefined && endDate !== undefined
+        ? await ctx.db
+            .query("defectMovements")
+            .withIndex("by_date", (q) =>
+              q.gte("movedAt", startDate).lt("movedAt", endDate),
+            )
+            .collect()
+        : await ctx.db.query("defectMovements").collect();
     rows = rows.filter(
       (m) =>
         (!productId || m.productId === productId) && (!type || m.type === type),

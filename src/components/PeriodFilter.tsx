@@ -143,7 +143,12 @@ export function PeriodFilter({
             <ChevronDown className="size-3.5 opacity-60" />
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="end" className="w-72 rounded-2xl p-4">
+        <PopoverContent
+          align="end"
+          sideOffset={8}
+          collisionPadding={12}
+          className="w-[min(20rem,calc(100vw-1.5rem))] rounded-2xl border-border/70 p-4 shadow-xl"
+        >
           <p className="text-sm font-semibold">Pilih periode</p>
           <p className="mt-0.5 mb-3 text-xs text-muted-foreground">
             Rekap bulan tertentu atau rentang tanggal bebas (WIB).
@@ -156,7 +161,7 @@ export function PeriodFilter({
               id="pf-month"
               value={selMonth}
               onChange={(e) => setSelMonth(e.target.value)}
-              className="h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              className="h-9 w-full rounded-md border border-input bg-card px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
             >
               {months.map(({ y, m }) => (
                 <option key={`${y}-${m}`} value={`${y}-${String(m).padStart(2, "0")}`}>
@@ -166,10 +171,11 @@ export function PeriodFilter({
             </select>
 
             <Label className="mt-1 text-xs">Rentang tanggal (opsional)</Label>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <Input
                 type="date"
                 aria-label="Dari tanggal"
+                className="min-w-0 flex-1 px-2"
                 value={fromDate}
                 max={nowKey}
                 onChange={(e) => setFromDate(e.target.value)}
@@ -178,6 +184,7 @@ export function PeriodFilter({
               <Input
                 type="date"
                 aria-label="Sampai tanggal"
+                className="min-w-0 flex-1 px-2"
                 value={toDate}
                 min={fromDate || undefined}
                 max={nowKey}
@@ -189,11 +196,12 @@ export function PeriodFilter({
             </p>
           </div>
 
-          <div className="mt-4 flex justify-end gap-2">
-            {value !== "all" && (
+          <div className="mt-4 flex items-center justify-between gap-2">
+            {value !== "all" ? (
               <Button
                 variant="ghost"
                 size="sm"
+                className="text-muted-foreground"
                 onClick={() => {
                   onChange("all");
                   setPickerOpen(false);
@@ -201,8 +209,14 @@ export function PeriodFilter({
               >
                 Semua periode
               </Button>
+            ) : (
+              <span />
             )}
-            <Button size="sm" onClick={apply}>
+            <Button
+              size="sm"
+              onClick={apply}
+              disabled={!fromDate && !selMonth}
+            >
               Terapkan
             </Button>
           </div>

@@ -20,6 +20,7 @@ import {
   LayoutDashboard,
   LogOut,
   Package,
+  RotateCcw,
   ScanLine,
   Settings,
   UserCog,

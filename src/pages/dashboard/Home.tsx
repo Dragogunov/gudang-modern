@@ -49,6 +49,25 @@ export default function Home() {
   const totalValue = products?.reduce((s, p) => s + p.stockValue, 0) ?? 0;
   const lowStock = products?.filter((p) => p.stock <= threshold) ?? [];
 
+  // KPI harga jual simpel (dihitung dari data produk aktif).
+  const priced = (products ?? []).filter(
+    (p) => (p.sellingPrice ?? 0) > 0 && p.stock > 0,
+  );
+  const potentialRevenue = priced.reduce(
+    (s, p) => s + (p.sellingPrice ?? 0) * p.stock,
+    0,
+  );
+  const potentialMargin = priced.reduce(
+    (s, p) => s + ((p.sellingPrice ?? 0) - p.avgHpp) * p.stock,
+    0,
+  );
+  const belowHpp = priced.filter(
+    (p) => (p.sellingPrice ?? 0) < p.avgHpp,
+  ).length;
+  const noPrice = (products ?? []).filter(
+    (p) => !(p.sellingPrice ?? 0) && p.stock > 0,
+  ).length;
+
   return (
     <div className="flex flex-col gap-6">
       {/* Greeting */}
@@ -179,6 +198,66 @@ export default function Home() {
             </CardContent>
           </Card>
         </div>
+      )}
+
+      {/* KPI harga jual simpel */}
+      {!loading && (
+        <Card className="rounded-2xl border-border/70 card-soft">
+          <CardContent className="p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="flex items-center gap-1.5 text-sm font-semibold">
+                <Coins className="size-4 text-primary" />
+                Potensi Harga Jual (stok saat ini)
+              </p>
+              <Link
+                to="/dashboard/laporan"
+                className="text-xs font-medium text-primary hover:underline"
+              >
+                KPI lengkap →
+              </Link>
+            </div>
+            <div className="mt-3 grid grid-cols-3 gap-3">
+              <div>
+                <p className="text-lg font-bold leading-none tabular-nums">
+                  {formatRupiahShort(potentialRevenue)}
+                </p>
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  Potensi omzet
+                </p>
+              </div>
+              <div>
+                <p
+                  className={
+                    "text-lg font-bold leading-none tabular-nums " +
+                    (potentialMargin < 0
+                      ? "text-destructive"
+                      : "text-emerald-600 dark:text-emerald-400")
+                  }
+                >
+                  {formatRupiahShort(potentialMargin)}
+                </p>
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  Potensi laba kotor
+                </p>
+              </div>
+              <div>
+                <p
+                  className={
+                    "text-lg font-bold leading-none tabular-nums " +
+                    (noPrice + belowHpp > 0
+                      ? "text-amber-600 dark:text-amber-400"
+                      : "")
+                  }
+                >
+                  {noPrice + belowHpp}
+                </p>
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  Perlu dicek ({noPrice} tanpa harga · {belowHpp} di bawah HPP)
+                </p>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
       )}
 
       {/* Low stock alert */}

@@ -40,7 +40,6 @@ import {
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
-import { useAuth } from "@/hooks/use-auth";
 
 type ProductOption = {
   _id: Id<"products">;

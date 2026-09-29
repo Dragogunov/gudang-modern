@@ -1225,11 +1225,13 @@ function MiniStat({
   icon,
   label,
   value,
+  sub,
   tone = "default",
 }: {
   icon: React.ReactNode;
   label: string;
   value: string;
+  sub?: string;
   tone?: "default" | "ok" | "warn";
 }) {
   return (
@@ -1253,6 +1255,9 @@ function MiniStat({
         <p className="mt-1 text-[11px] font-medium text-muted-foreground">
           {label}
         </p>
+        {sub && (
+          <p className="mt-0.5 text-[10px] text-muted-foreground/80">{sub}</p>
+        )}
       </CardContent>
     </Card>
   );
@@ -1390,5 +1395,247 @@ function BreakdownCard({
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+/* ========================== KPI Defect ========================== */
+
+type DefectAnalytics = {
+  periodDays: number;
+  periodMode?: "days" | "month";
+  defect: {
+    stockQty: number;
+    stockValue: number;
+    inQty: number;
+    inCount: number;
+    inHpp: number;
+    outQty: number;
+    outCount: number;
+    outHpp: number;
+    revenue: number;
+    fromReturnQty: number;
+    fromManualQty: number;
+    inRatio: number;
+    prevInQty: number;
+    products: Array<{
+      productId: string;
+      name: string;
+      code: string;
+      unit: string;
+      inQty: number;
+      outQty: number;
+      outHpp: number;
+      revenue: number;
+      fromReturnQty: number;
+      stock: number;
+      stockValue: number;
+      defectSellingPrice?: number;
+    }>;
+    daily: Array<{ day: string; inQty: number; outQty: number }>;
+  };
+};
+
+function DefectView({
+  rangeKey,
+  onRangeChange,
+}: {
+  rangeKey: string;
+  onRangeChange: (k: string) => void;
+}) {
+  const args =
+    rangeKey === "month" ? { months: 1 } : { days: Number(rangeKey) || 7 };
+  const analytics = useQuery(api.warehouse.getAnalytics, args);
+
+  if (analytics === undefined) {
+    return (
+      <div className="flex flex-col gap-3">
+        <Skeleton className="h-10 w-64 rounded-xl" />
+        {Array.from({ length: 3 }).map((_, i) => (
+          <Skeleton key={i} className="h-28 rounded-2xl" />
+        ))}
+      </div>
+    );
+  }
+
+  const a = analytics as unknown as DefectAnalytics;
+  const d = a.defect;
+  const isMonth = a.periodMode === "month";
+  const label = isMonth ? "bulan ini" : `${a.periodDays} hari`;
+  const delta =
+    d.prevInQty > 0
+      ? ((d.inQty - d.prevInQty) / d.prevInQty) * 100
+      : d.inQty > 0
+        ? 100
+        : 0;
+  const defectMargin = d.revenue - d.outHpp;
+  const maxDaily = Math.max(...d.daily.map((x) => x.inQty + x.outQty), 1);
+
+  return (
+    <div className="flex flex-col gap-5">
+      <Tabs value={rangeKey} onValueChange={onRangeChange}>
+        <TabsList className="h-10 w-full sm:w-auto">
+          {[
+            { k: "1", l: "Hari ini" },
+            { k: "7", l: "7 hari" },
+            { k: "30", l: "30 hari" },
+            { k: "month", l: "Bulan ini" },
+          ].map(({ k, l }) => (
+            <TabsTrigger key={k} value={k} className="flex-1 sm:flex-none">
+              {l}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
+
+      {/* KPI utama */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <MiniStat
+          icon={<CircleOff className="size-4.5" />}
+          label="Stok defect tersimpan"
+          value={`${d.stockQty} unit`}
+          sub={`nilai ${formatRupiahShort(d.stockValue)} (HPP terpisah)`}
+          tone="warn"
+        />
+        <MiniStat
+          icon={<ArrowDownLeft className="size-4.5" />}
+          label={`Defect masuk ${label}`}
+          value={`${d.inQty} unit`}
+          sub={`${d.inCount} transaksi · HPP ${formatRupiahShort(d.inHpp)}`}
+        />
+        <MiniStat
+          icon={<ArrowUpRight className="size-4.5" />}
+          label={`Defect keluar ${label}`}
+          value={`${d.outQty} unit`}
+          sub={`${d.outCount} transaksi · HPP ${formatRupiahShort(d.outHpp)}`}
+        />
+        <MiniStat
+          icon={<Coins className="size-4.5" />}
+          label="Omzet penjualan defect"
+          value={formatRupiahShort(d.revenue)}
+          sub={`margin ± ${formatRupiahShort(defectMargin)}`}
+          tone="ok"
+        />
+      </div>
+
+      {/* Rasio & perbandingan */}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Card className="rounded-2xl border-border/70 card-soft">
+          <CardContent className="p-4">
+            <p className="text-sm font-semibold">Rasio defect</p>
+            <p className="mt-1 text-2xl font-bold tabular-nums">
+              {d.inRatio.toFixed(1)}%
+            </p>
+            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full rounded-full bg-amber-500/80"
+                style={{ width: `${Math.min(100, d.inRatio)}%` }}
+              />
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              {d.inQty} unit defect masuk dibanding total barang masuk
+              (normal + defect) sepanjang {label}.
+            </p>
+          </CardContent>
+        </Card>
+        <Card className="rounded-2xl border-border/70 card-soft">
+          <CardContent className="flex items-center justify-between p-4">
+            <div>
+              <p className="text-sm font-semibold">Perbandingan periode</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Defect masuk {label}: {d.inQty} unit vs periode sebelumnya:{" "}
+                {d.prevInQty} unit
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Asal: {d.fromReturnQty} dari retur · {d.fromManualQty} manual
+              </p>
+            </div>
+            <Badge
+              className={
+                delta > 0
+                  ? "bg-rose-500/10 text-rose-700 hover:bg-rose-500/10 dark:text-rose-400"
+                  : "bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-400"
+              }
+            >
+              {delta > 0 ? "▲" : "▼"} {Math.abs(delta).toFixed(0)}%
+            </Badge>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Tren harian defect */}
+      <Card className="rounded-2xl border-border/70 card-soft">
+        <CardContent className="p-4">
+          <p className="text-sm font-semibold">Tren defect harian ({label})</p>
+          <div className="mt-4 flex h-28 items-end gap-1.5">
+            {d.daily.map((x) => (
+              <div
+                key={x.day}
+                className="group relative flex flex-1 flex-col items-center gap-1"
+              >
+                <span className="absolute -top-5 hidden text-[10px] font-semibold tabular-nums group-hover:block">
+                  +{x.inQty} / −{x.outQty}
+                </span>
+                <div
+                  className="w-full rounded-t-md bg-amber-500/70 transition-colors group-hover:bg-amber-500"
+                  style={{
+                    height: `${Math.max(
+                      4,
+                      ((x.inQty + x.outQty) / maxDaily) * 100,
+                    )}%`,
+                  }}
+                />
+                <span className="text-[9px] text-muted-foreground">
+                  {x.day.split(" ")[0]}
+                </span>
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Breakdown per produk */}
+      <Card className="rounded-2xl border-border/70 card-soft">
+        <CardContent className="p-4">
+          <p className="text-sm font-semibold">Breakdown defect per produk</p>
+          {d.products.length === 0 ? (
+            <p className="mt-2 text-sm text-muted-foreground">
+              Tidak ada barang defect pada periode ini. 👍
+            </p>
+          ) : (
+            <div className="mt-3 flex flex-col divide-y divide-border/60">
+              {d.products.slice(0, 10).map((p) => (
+                <Link
+                  key={p.productId}
+                  to={`/dashboard/stok/${p.productId}`}
+                  className="flex items-center justify-between gap-3 py-2.5 text-sm hover:underline"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-medium">{p.name}</p>
+                    <p className="text-xs text-muted-foreground">
+                      <span className="font-mono">{p.code}</span> · masuk{" "}
+                      {p.inQty} · keluar {p.outQty}
+                      {p.fromReturnQty > 0
+                        ? ` · ${p.fromReturnQty} dari retur`
+                        : ""}
+                    </p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="font-semibold tabular-nums">
+                      {p.stock} {p.unit} tersisa
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {formatRupiahShort(p.stockValue)}
+                      {p.defectSellingPrice
+                        ? ` · jual ${formatRupiahShort(p.defectSellingPrice)}/unit`
+                        : ""}
+                    </p>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
   );
 }

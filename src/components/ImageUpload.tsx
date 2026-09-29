@@ -19,7 +19,7 @@ export function ImageUpload({
   initialUrl,
   onUploaded,
   onCleared,
-  className = "size-20",
+  className = "size-24",
 }: {
   label?: string;
   /** Foto yang sudah tersimpan (preview awal). */

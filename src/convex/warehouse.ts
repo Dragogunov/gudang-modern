@@ -1452,6 +1452,142 @@ export const deleteMovement = mutation({
   },
 });
 
+/**
+ * Ubah data batch barang masuk: jumlah awal, HPP/unit, tanggal masuk,
+ * catatan & supplier. Stok produk dan kartu riwayat "in" yang terkait
+ * ikut menyesuaikan otomatis.
+ * Aturan FIFO:
+ *  - Jumlah awal tidak boleh dikurangi melewati jumlah yang sudah
+ *    terkonsumsi barang keluar (sisa batch tidak boleh jadi negatif).
+ *  - Mengubah tanggal masuk hanya mengubah urutan prioritas FIFO.
+ * Hanya atasan dengan PIN yang bisa melakukan ini.
+ */
+export const updateStockBatch = mutation({
+  args: {
+    id: v.id("stockBatches"),
+    initialQuantity: v.optional(v.number()),
+    unitCost: v.optional(v.number()),
+    receivedAt: v.optional(v.number()),
+    note: v.optional(v.string()),
+    supplierId: v.optional(v.id("suppliers")),
+    pin: v.string(),
+  },
+  handler: async (
+    ctx,
+    { id, initialQuantity, unitCost, receivedAt, note, supplierId, pin },
+  ) => {
+    await requireSupervisorWithPin(ctx, pin);
+
+    const batch = await ctx.db.get(id);
+    if (!batch) throw new Error("Batch tidak ditemukan.");
+
+    const newInitial = initialQuantity ?? batch.initialQuantity;
+    if (!Number.isFinite(newInitial) || newInitial <= 0) {
+      throw new Error("Jumlah awal harus lebih dari 0.");
+    }
+    const qtyDiff = newInitial - batch.initialQuantity;
+    if (batch.quantity + qtyDiff < 0) {
+      throw new Error(
+        "Batch stok sudah terpakai (FIFO) — pengurangan ini akan membuat stok negatif. Gunakan stock opname untuk koreksi.",
+      );
+    }
+    if (unitCost !== undefined && unitCost < 0) {
+      throw new Error("HPP tidak boleh negatif.");
+    }
+    if (receivedAt !== undefined && receivedAt > Date.now() + 60_000) {
+      throw new Error("Tanggal masuk tidak boleh di masa depan.");
+    }
+
+    await ctx.db.patch(id, {
+      quantity: batch.quantity + qtyDiff,
+      initialQuantity: newInitial,
+      ...(unitCost !== undefined && unitCost !== (batch.unitCost ?? 0)
+        ? { unitCost }
+        : {}),
+      ...(receivedAt !== undefined && receivedAt !== batch.receivedAt
+        ? { receivedAt }
+        : {}),
+      ...(note !== undefined ? { note: note.trim() || undefined } : {}),
+      ...(supplierId !== undefined
+        ? { supplierId: supplierId || undefined }
+        : {}),
+    });
+
+    // Sinkronkan kartu riwayat barang masuk yang terkait batch ini.
+    const movement =
+      (await ctx.db
+        .query("movements")
+        .withIndex("by_product", (q) =>
+          q.eq("productId", batch.productId).eq("movedAt", batch.receivedAt),
+        )
+        .collect()
+        .then((rows) =>
+          rows.find(
+            (m) =>
+              m.type === "in" &&
+              (m.batchId === id ||
+                (m.batchId === undefined &&
+                  m.quantity === batch.initialQuantity &&
+                  m.unitCost === (batch.unitCost ?? undefined))),
+          ),
+        )) ??
+      (await ctx.db
+        .query("movements")
+        .filter((q) => q.eq(q.field("batchId"), id))
+        .first());
+
+    if (movement) {
+      await ctx.db.patch(movement._id, {
+        ...(qtyDiff !== 0 ? { quantity: newInitial } : {}),
+        ...(unitCost !== undefined ? { unitCost } : {}),
+        ...(receivedAt !== undefined && receivedAt !== batch.receivedAt
+          ? { movedAt: receivedAt }
+          : {}),
+        ...(!movement.isReturn && note !== undefined
+          ? { note: note.trim() || undefined }
+          : {}),
+      });
+    }
+
+    return { ok: true as const };
+  },
+});
+
+/**
+ * Hapus batch barang masuk: stok produk berkurang sesuai sisa batch,
+ * kartu riwayat "in" terkait juga dihapus. Jika batch sudah terkonsumsi
+ * sebagian oleh FIFO, penghapusan ditolak — batalkan/maklumi transaksi
+ * keluar dulu atau gunakan stock opname.
+ * Hanya atasan dengan PIN yang bisa melakukan ini.
+ */
+export const deleteStockBatch = mutation({
+  args: { id: v.id("stockBatches"), pin: v.string() },
+  handler: async (ctx, { id, pin }) => {
+    await requireSupervisorWithPin(ctx, pin);
+
+    const batch = await ctx.db.get(id);
+    if (!batch) throw new Error("Batch tidak ditemukan.");
+
+    if (batch.quantity < batch.initialQuantity) {
+      throw new Error(
+        "Batch ini sudah terpakai barang keluar (FIFO) — tidak bisa dihapus. Batalkan/hapus transaksi keluarnya dulu, atau gunakan stock opname.",
+      );
+    }
+
+    // Hapus kartu riwayat "in" yang menunjuk batch ini (movement.batchId).
+    const movements = await ctx.db
+      .query("movements")
+      .filter((q) => q.eq(q.field("batchId"), id))
+      .collect();
+    for (const m of movements) {
+      await ctx.db.delete(m._id);
+    }
+
+    await ctx.db.delete(id);
+    return { ok: true as const };
+  },
+});
+
 /** Tambah / ubah produk katalog. */
 export const upsertProduct = mutation({
   args: {

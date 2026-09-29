@@ -153,11 +153,11 @@ export default function Stok() {
                     <img
                       src={p.imageUrl}
                       alt={p.name}
-                      className="size-10 shrink-0 rounded-xl object-cover"
+                      className="size-14 shrink-0 rounded-xl object-cover"
                     />
                   ) : (
-                    <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                      <Boxes className="size-5" />
+                    <div className="flex size-14 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                      <Boxes className="size-6" />
                     </div>
                   )}
                   <div className="min-w-0 flex-1">

@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ImageUpload } from "@/components/ImageUpload";
+import { useAuth } from "@/hooks/use-auth";
 import {
   formatDateTime,
   formatRupiah,
@@ -30,7 +31,9 @@ import {
   ChevronLeft,
   Layers,
   Loader2,
+  Lock,
   Pencil,
+  Trash2,
 } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -39,9 +42,13 @@ import { toast } from "sonner";
 export default function Detail() {
   const { productId } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const isSupervisor = user?.warehouseRole === "supervisor";
   const [editOpen, setEditOpen] = useState(false);
   const [inOpen, setInOpen] = useState(false);
   const [outOpen, setOutOpen] = useState(false);
+  const [editingBatch, setEditingBatch] = useState<BatchRow | null>(null);
+  const [deletingBatch, setDeletingBatch] = useState<BatchRow | null>(null);
 
   const data = useQuery(
     api.warehouse.getProduct,
@@ -109,7 +116,7 @@ export default function Detail() {
             <img
               src={p.imageUrl}
               alt={productLabel(p)}
-              className="mb-3 size-24 rounded-2xl border border-border/60 object-cover shadow-sm"
+              className="mb-3 size-32 rounded-2xl border border-border/60 object-cover shadow-sm"
             />
           )}
           <h1 className="truncate text-2xl font-bold tracking-tight sm:text-3xl">
@@ -290,6 +297,30 @@ export default function Detail() {
                         : "HPP belum diisi"}
                     </p>
                   </div>
+                  {isSupervisor && (
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="size-8 text-muted-foreground hover:text-foreground"
+                        aria-label="Ubah batch"
+                        title="Ubah batch"
+                        onClick={() => setEditingBatch(b)}
+                      >
+                        <Pencil className="size-3.5" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="size-8 text-muted-foreground hover:text-destructive"
+                        aria-label="Hapus batch"
+                        title="Hapus batch"
+                        onClick={() => setDeletingBatch(b)}
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
+                    </div>
+                  )}
                   <div className="text-right">
                     <p className="text-lg font-bold leading-none tabular-nums">
                       {b.quantity}
@@ -393,6 +424,20 @@ export default function Detail() {
           unit={p.unit}
           stock={data.stock}
           onClose={() => setOutOpen(false)}
+        />
+      )}
+      {editingBatch && (
+        <EditBatchDialog
+          batch={editingBatch}
+          unit={p.unit}
+          onClose={() => setEditingBatch(null)}
+        />
+      )}
+      {deletingBatch && (
+        <DeleteBatchDialog
+          batch={deletingBatch}
+          unit={p.unit}
+          onClose={() => setDeletingBatch(null)}
         />
       )}
     </div>
@@ -865,6 +910,275 @@ function StockOutDialog({
             </Button>
           </DialogFooter>
         </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/* ---------------- Ubah & hapus batch masuk (atasan + PIN) ---------------- */
+
+type BatchRow = {
+  _id: Id<"stockBatches">;
+  quantity: number;
+  initialQuantity: number;
+  unitCost?: number;
+  receivedAt: number;
+  note?: string;
+  supplierId?: Id<"suppliers">;
+};
+
+function EditBatchDialog({
+  batch,
+  unit,
+  onClose,
+}: {
+  batch: BatchRow;
+  unit: string;
+  onClose: () => void;
+}) {
+  const updateStockBatch = useMutation(api.warehouse.updateStockBatch);
+  const suppliers = useQuery(api.settings.listSuppliers, {});
+  const [initialQuantity, setInitialQuantity] = useState(
+    String(batch.initialQuantity),
+  );
+  const [unitCost, setUnitCost] = useState(
+    batch.unitCost !== undefined ? String(batch.unitCost) : "",
+  );
+  const [date, setDate] = useState(() =>
+    new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(
+      batch.receivedAt,
+    ),
+  );
+  const [note, setNote] = useState(batch.note ?? "");
+  const [supplierId, setSupplierId] = useState<string>(batch.supplierId ?? "");
+  const [pin, setPin] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const n = parseInt(initialQuantity, 10);
+    if (!Number.isFinite(n) || n <= 0) {
+      toast.error("Jumlah awal harus lebih dari 0.");
+      return;
+    }
+    const costNum = unitCost.trim() !== "" ? Number(unitCost) : undefined;
+    if (costNum !== undefined && (!Number.isFinite(costNum) || costNum < 0)) {
+      toast.error("HPP tidak valid.");
+      return;
+    }
+    if (!pin.trim()) {
+      toast.error("Masukkan PIN atasan untuk konfirmasi.");
+      return;
+    }
+    setSaving(true);
+    try {
+      await updateStockBatch({
+        id: batch._id,
+        initialQuantity: n,
+        ...(costNum !== undefined ? { unitCost: costNum } : {}),
+        receivedAt: date
+          ? new Date(`${date}T00:00:00+07:00`).getTime()
+          : undefined,
+        note: note.trim() || undefined,
+        supplierId: (supplierId || undefined) as Id<"suppliers"> | undefined,
+        pin: pin.trim(),
+      });
+      toast.success(
+        "Batch diperbarui — stok, urutan FIFO & riwayat masuk ikut menyesuaikan.",
+      );
+      onClose();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal memperbarui batch.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto rounded-2xl sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Pencil className="size-4" />
+            Ubah Batch Masuk
+          </DialogTitle>
+          <DialogDescription>
+            Masuk {formatDateTime(batch.receivedAt)} · sisa {batch.quantity} {unit}
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-1.5">
+              <Label htmlFor="eb-qty">Jumlah awal ({unit})</Label>
+              <Input
+                id="eb-qty"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                value={initialQuantity}
+                onChange={(e) => setInitialQuantity(e.target.value)}
+                required
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="eb-date">Tanggal masuk</Label>
+              <Input
+                id="eb-date"
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-1.5">
+              <Label htmlFor="eb-cost">HPP per unit (Rp)</Label>
+              <Input
+                id="eb-cost"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                value={unitCost}
+                onChange={(e) => setUnitCost(e.target.value)}
+                placeholder="mis. 85000"
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="eb-sup">Supplier</Label>
+              <select
+                id="eb-sup"
+                value={supplierId}
+                onChange={(e) => setSupplierId(e.target.value)}
+                className="h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <option value="">— tanpa supplier —</option>
+                {(suppliers ?? [])
+                  .filter((s) => !s.archived || s._id === batch.supplierId)
+                  .map((s) => (
+                    <option key={s._id} value={s._id}>
+                      {s.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="eb-note">Catatan</Label>
+            <Input
+              id="eb-note"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="mis. PO-2026 / supplier A"
+            />
+          </div>
+          <p className="rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
+            Mengubah jumlah/tanggal akan menyesuaikan stok &amp; urutan FIFO;
+            HPP rata-rata dan riwayat masuk ikut dihitung ulang.
+          </p>
+          <div className="grid gap-1.5">
+            <Label htmlFor="eb-pin" className="flex items-center gap-1.5">
+              <Lock className="size-3.5" />
+              PIN atasan
+            </Label>
+            <Input
+              id="eb-pin"
+              type="password"
+              inputMode="numeric"
+              value={pin}
+              onChange={(e) => setPin(e.target.value)}
+              placeholder="Konfirmasi dengan PIN"
+            />
+          </div>
+          <DialogFooter className="mt-2">
+            <Button type="button" variant="ghost" onClick={onClose}>
+              Batal
+            </Button>
+            <Button type="submit" disabled={saving} className="gap-2">
+              {saving && <Loader2 className="size-4 animate-spin" />}
+              Simpan
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DeleteBatchDialog({
+  batch,
+  unit,
+  onClose,
+}: {
+  batch: BatchRow;
+  unit: string;
+  onClose: () => void;
+}) {
+  const deleteStockBatch = useMutation(api.warehouse.deleteStockBatch);
+  const [pin, setPin] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const handleSubmit = async () => {
+    if (!pin.trim()) {
+      toast.error("Masukkan PIN atasan untuk konfirmasi.");
+      return;
+    }
+    setSaving(true);
+    try {
+      await deleteStockBatch({ id: batch._id, pin: pin.trim() });
+      toast.success(
+        `Batch dihapus — stok berkurang ${batch.quantity} ${unit}.`,
+      );
+      onClose();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menghapus batch.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="rounded-2xl sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-destructive">
+            <Trash2 className="size-4" />
+            Hapus Batch Masuk?
+          </DialogTitle>
+          <DialogDescription>
+            Masuk {formatDateTime(batch.receivedAt)} · {batch.initialQuantity}{" "}
+            {unit} · sisa {batch.quantity} {unit}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-3">
+          <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+            Stok akan BERKURANG {batch.quantity} {unit} dan riwayat barang masuk
+            ini ikut dihapus. Tindakan ini tidak bisa dibatalkan.
+          </p>
+          <div className="grid gap-1.5">
+            <Label htmlFor="db-pin" className="flex items-center gap-1.5">
+              <Lock className="size-3.5" />
+              PIN atasan
+            </Label>
+            <Input
+              id="db-pin"
+              type="password"
+              inputMode="numeric"
+              value={pin}
+              onChange={(e) => setPin(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
+              placeholder="Konfirmasi dengan PIN"
+            />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={saving}>
+            Batal
+          </Button>
+          <Button variant="destructive" onClick={handleSubmit} disabled={saving}>
+            {saving && <Loader2 className="size-4 animate-spin" />}
+            Hapus Permanen
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

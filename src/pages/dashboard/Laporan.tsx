@@ -3,12 +3,21 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   formatDate,
   formatRupiah,
   formatRupiahShort,
+  buildWhatsAppStockReport,
   lastNDaysRange,
 } from "@/lib/warehouse";
 import { useQuery } from "convex/react";
@@ -17,13 +26,16 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Boxes,
+  Check,
   CircleOff,
   Coins,
+  Copy,
   Crown,
   Download,
   FileBarChart2,
   Layers,
   Lock,
+  MessageCircle,
   Percent,
   RotateCcw,
   Store,
@@ -216,20 +228,20 @@ export default function Laporan() {
             setTab(v as "laporan" | "analitik" | "harga" | "defect")
           }
         >
-          <TabsList className="h-10">
-            <TabsTrigger value="laporan" className="gap-1.5">
+          <TabsList className="h-10 w-full sm:w-auto">
+            <TabsTrigger value="laporan" className="flex-1 gap-1.5 sm:flex-none">
               <FileBarChart2 className="size-4" />
               Laporan
             </TabsTrigger>
-            <TabsTrigger value="analitik" className="gap-1.5">
+            <TabsTrigger value="analitik" className="flex-1 gap-1.5 sm:flex-none">
               <Layers className="size-4" />
               Analitik
             </TabsTrigger>
-            <TabsTrigger value="harga" className="gap-1.5">
+            <TabsTrigger value="harga" className="flex-1 gap-1.5 sm:flex-none">
               <Coins className="size-4" />
               Harga Jual
             </TabsTrigger>
-            <TabsTrigger value="defect" className="gap-1.5">
+            <TabsTrigger value="defect" className="flex-1 gap-1.5 sm:flex-none">
               <CircleOff className="size-4" />
               Defect
             </TabsTrigger>
@@ -1280,6 +1292,40 @@ function DailyExportButton({
   }>;
 }) {
   const [exporting, setExporting] = useState(false);
+  const [waOpen, setWaOpen] = useState(false);
+  const [waText, setWaText] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  const handleWhatsApp = () => {
+    const text = buildWhatsAppStockReport(products);
+    setWaText(text);
+    setCopied(false);
+    setWaOpen(true);
+  };
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(waText);
+      setCopied(true);
+      toast.success("Laporan WhatsApp tersalin — tempel di chat Anda.");
+    } catch {
+      // Fallback untuk browser tanpa Clipboard API (mis. HTTP non-localhost).
+      const ta = document.createElement("textarea");
+      ta.value = waText;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      if (ok) {
+        setCopied(true);
+        toast.success("Laporan WhatsApp tersalin — tempel di chat Anda.");
+      } else {
+        toast.error("Gagal menyalin — salin manual dari kotak teks.");
+      }
+    }
+  };
 
   const handleExport = () => {
     setExporting(true);
@@ -1339,15 +1385,64 @@ function DailyExportButton({
   };
 
   return (
-    <Button
-      variant="outline"
-      onClick={handleExport}
-      disabled={exporting || products.length === 0}
-      className="gap-2"
-    >
-      <Download className="size-4" />
-      Ekspor Stok Harian
-    </Button>
+    <>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="outline"
+          onClick={handleExport}
+          disabled={exporting || products.length === 0}
+          className="gap-2"
+        >
+          <Download className="size-4" />
+          Ekspor Stok Harian
+        </Button>
+        <Button
+          onClick={handleWhatsApp}
+          disabled={products.length === 0}
+          className="gap-2 bg-[#25D366] text-white hover:bg-[#1eb855]"
+        >
+          <MessageCircle className="size-4" />
+          Chat WhatsApp
+        </Button>
+      </div>
+
+      <Dialog open={waOpen} onOpenChange={setWaOpen}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto rounded-2xl sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <MessageCircle className="size-4 text-[#25D366]" />
+              Laporan Stok — Format WhatsApp
+            </DialogTitle>
+            <DialogDescription>
+              Salin teks di bawah, lalu tempel ke grup/status WhatsApp Anda.
+            </DialogDescription>
+          </DialogHeader>
+          <textarea
+            readOnly
+            value={waText}
+            rows={12}
+            onFocus={(e) => e.currentTarget.select()}
+            className="max-h-[45vh] w-full resize-none rounded-xl border border-border bg-muted/40 p-3 font-mono text-xs leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setWaOpen(false)}>
+              Tutup
+            </Button>
+            <Button
+              onClick={handleCopy}
+              className="gap-2 bg-[#25D366] text-white hover:bg-[#1eb855]"
+            >
+              {copied ? (
+                <Check className="size-4" />
+              ) : (
+                <Copy className="size-4" />
+              )}
+              {copied ? "Tersalin" : "Salin Laporan"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 

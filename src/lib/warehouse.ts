@@ -107,6 +107,107 @@ export function productLabel(p: {
   return [p.name, p.color, p.size].filter(Boolean).join(" · ");
 }
 
+/* ==================== Ekspor laporan WhatsApp ==================== */
+
+/**
+ * Bangun teks laporan stok harian siap salin-tempel ke WhatsApp.
+ *
+ * Format (contoh):
+ *   Update stok Produk terbaru 14 September 2026
+ *
+ *   1. Zayna Dress
+ *   • Black S : 29
+ *   • Black M : 70
+ *   ——
+ *   • White S : 5
+ *   ——
+ *   2. Zayna Khimar
+ *   • Black All Size  : 55
+ *
+ * Varian (satu baris produk = nama+warna+size) dikelompokkan per nama
+ * produk; tiap blok warna dipisah "——". Produk dengan semua varian
+ * habis tetap dicantumkan agar pemilik tahu mana yang perlu restock.
+ */
+export function buildWhatsAppStockReport(
+  products: Array<{
+    name: string;
+    color: string;
+    size: string;
+    stock: number;
+  }>,
+  dateMs: number = Date.now(),
+): string {
+  // Kelompokkan varian per nama produk, pertahankan urutan alfabetis
+  // seperti listProducts. Di dalam grup, urutkan per warna lalu size
+  // (S → M → L → XL → …; "All Size" paling awal).
+  const sizeRank = (s: string): number => {
+    const t = s.trim().toUpperCase().replace("2XL", "XXL").replace("3XL", "XXXL");
+    const order = ["ALL SIZE", "S", "M", "L", "XL", "XXL", "XXXL", "4XL", "5XL"];
+    const idx = order.indexOf(t);
+    return idx === -1 ? 90 : idx;
+  };
+  const groups = new Map<
+    string,
+    Array<{ color: string; size: string; stock: number }>
+  >();
+  for (const p of products) {
+    const arr = groups.get(p.name) ?? [];
+    arr.push({ color: p.color, size: p.size, stock: p.stock });
+    groups.set(p.name, arr);
+  }
+  for (const arr of groups.values()) {
+    arr.sort(
+      (a, b) =>
+        a.color.localeCompare(b.color) ||
+        sizeRank(a.size) - sizeRank(b.size) ||
+        a.size.localeCompare(b.size),
+    );
+  }
+
+  const dateLabel = new Intl.DateTimeFormat("id-ID", {
+    timeZone: "Asia/Jakarta",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(dateMs);
+
+  const lines: string[] = [`Update stok Produk terbaru ${dateLabel}`, ""];
+  let no = 0;
+  for (const [name, variants] of groups) {
+    no += 1;
+    lines.push(`${no}. ${name}`);
+    let lastColor: string | null = null;
+    for (const v of variants) {
+      if (lastColor !== null && v.color !== lastColor) lines.push("——");
+      const colorPart = v.color && v.color !== "-" ? v.color : "";
+      const sizePart = v.size && v.size !== "-" ? v.size : "";
+      const label = [colorPart, sizePart].filter(Boolean).join(" ") || "All Size";
+      lines.push(`• ${label} : ${v.stock}`);
+      lastColor = v.color;
+    }
+    lines.push("");
+  }
+
+  // Buang baris kosong di akhir, tambah footer stok menipis/habis.
+  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  const variantLabel = (p: { color: string; size: string }) => {
+    const c = p.color && p.color !== "-" ? p.color : "";
+    const s = p.size && p.size !== "-" ? p.size : "";
+    return [c, s].filter(Boolean).join(" ") || "All Size";
+  };
+  const habis = products.filter((p) => p.stock === 0);
+  if (habis.length > 0) {
+    const listed = habis.slice(0, 12).map(variantLabel).join(", ");
+    lines.push(
+      "",
+      `⚠️ Perlu restock — varian habis (${habis.length}): ${
+        habis.length > 12 ? `${listed}, +${habis.length - 12} lainnya` : listed
+      }`,
+    );
+  }
+  return lines.join("\n");
+}
+
 export type ProductListItem = {
   _id: Id<"products">;
   code: string;

@@ -55,6 +55,7 @@ const schema = defineSchema(
       unit: v.string(), // satuan (pcs, lusin, dsb)
       defaultCost: v.optional(v.number()), // HPP default per unit untuk pengisian cepat
       sellingPrice: v.optional(v.number()), // harga jual per unit (opsional)
+      defectSellingPrice: v.optional(v.number()), // harga jual khusus barang defect (dipisah)
       archived: v.optional(v.boolean()),
       // Produk mati: tidak dilanjutkan — dikecualikan dari seluruh stok,
       // nilai persediaan, KPI & pemindaian, tapi bisa diaktifkan kembali.
@@ -96,6 +97,7 @@ const schema = defineSchema(
       // Retur
       isReturn: v.optional(v.boolean()), // penanda transaksi retur
       returnReason: v.optional(v.string()), // alasan retur
+      toDefect: v.optional(v.boolean()), // retur yang langsung masuk stok defect
       returnDirection: v.optional(
         v.union(v.literal("customer"), v.literal("supplier")),
       ), // arah retur (mengisi data lama dari note)
@@ -114,6 +116,47 @@ const schema = defineSchema(
           v.literal("opname"),
         ),
       ),
+    })
+      .index("by_product", ["productId", "movedAt"])
+      .index("by_date", ["movedAt"]),
+
+    // Batch stok BARANG DEFECT — dipisah total dari stok normal: nilai HPP
+    // sendiri, kartu stok sendiri, dan tidak ikut nilai persediaan biasa.
+    defectBatches: defineTable({
+      productId: v.id("products"),
+      quantity: v.number(), // sisa stok defect di batch ini
+      initialQuantity: v.number(),
+      unitCost: v.optional(v.number()), // HPP defect per unit (dipisah)
+      source: v.optional(
+        v.union(v.literal("return"), v.literal("manual"), v.literal("opname")),
+      ), // asal barang defect
+      receivedAt: v.number(),
+      note: v.optional(v.string()),
+      createdBy: v.optional(v.id("users")),
+    }).index("by_product", ["productId", "receivedAt"]),
+
+    // Kartu stok barang defect: riwayat defect masuk & keluar.
+    defectMovements: defineTable({
+      productId: v.id("products"),
+      type: v.union(v.literal("in"), v.literal("out")),
+      quantity: v.number(),
+      unitCost: v.optional(v.number()), // HPP defect per unit (untuk type "in")
+      allocations: v.optional(
+        v.array(v.object({ batchId: v.id("defectBatches"), quantity: v.number() })),
+      ),
+      totalHpp: v.optional(v.number()),
+      sellingPrice: v.optional(v.number()), // harga jual defect saat keluar (snapshot)
+      // Link batch (untuk type "in") supaya hapus/ubah bisa menyesuaikan stok.
+      batchId: v.optional(v.id("defectBatches")),
+      origin: v.optional(
+        v.union(v.literal("return"), v.literal("manual"), v.literal("opname")),
+      ),
+      originMovementId: v.optional(v.id("movements")), // retur asal (jika dialihkan)
+      reference: v.optional(v.string()),
+      note: v.optional(v.string()),
+      movedAt: v.number(),
+      createdBy: v.optional(v.id("users")),
+      createdByName: v.optional(v.string()),
     })
       .index("by_product", ["productId", "movedAt"])
       .index("by_date", ["movedAt"]),

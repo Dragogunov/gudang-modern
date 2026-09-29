@@ -224,10 +224,11 @@ export const recordReturn = mutation({
     direction: v.union(v.literal("customer"), v.literal("supplier")),
     reason: v.optional(v.string()),
     reference: v.optional(v.string()),
+    toDefect: v.optional(v.boolean()), // true = langsung masuk stok defect
   },
   handler: async (
     ctx,
-    { productId, quantity, direction, reason, reference },
+    { productId, quantity, direction, reason, reference, toDefect },
   ) => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
@@ -254,7 +255,34 @@ export const recordReturn = mutation({
             a.receivedAt - b.receivedAt || a._creationTime - b._creationTime,
         );
       let targetBatchId: Id<"stockBatches"> | undefined = undefined;
-      if (open.length > 0) {
+      if (toDefect) {
+        // Retur pelanggan langsung masuk ke STOK DEFECT (bukan stok normal):
+        // stok normal tidak berubah, HPP defect mengikuti HPP default produk.
+        const unitCost = product.defaultCost ?? undefined;
+        const defectBatchId = await ctx.db.insert("defectBatches", {
+          productId,
+          quantity,
+          initialQuantity: quantity,
+          unitCost,
+          source: "return",
+          receivedAt: now,
+          note: "Retur pelanggan → defect",
+          createdBy: userId,
+        });
+        await ctx.db.insert("defectMovements", {
+          productId,
+          type: "in",
+          quantity,
+          unitCost,
+          batchId: defectBatchId,
+          origin: "return",
+          reference: reference?.trim() || undefined,
+          note: "Retur pelanggan → defect",
+          movedAt: now,
+          createdBy: userId,
+          createdByName: user?.name ?? user?.email ?? undefined,
+        });
+      } else if (open.length > 0) {
         const target = open[0];
         await ctx.db.patch(target._id, {
           quantity: target.quantity + quantity,
@@ -279,9 +307,12 @@ export const recordReturn = mutation({
         isReturn: true,
         returnDirection: "customer",
         returnReason: reason?.trim() || undefined,
+        toDefect: toDefect === true ? true : undefined,
         batchId: targetBatchId,
         reference: reference?.trim() || undefined,
-        note: "Retur dari pelanggan",
+        note: toDefect
+          ? "Retur dari pelanggan → defect"
+          : "Retur dari pelanggan",
         movedAt: now,
         createdBy: userId,
         createdByName: user?.name ?? user?.email ?? undefined,
@@ -743,6 +774,159 @@ export const getAnalytics = query({
     const noRefOut = period.filter(
       (m) => m.type === "out" && !m.reference && !m.isReturn,
     ).length;
+
+    /* ---------- Defect: KPI lengkap (stok terpisah) ---------- */
+    const allDefectBatches = await ctx.db.query("defectBatches").collect();
+    const allDefectMovements = await ctx.db.query("defectMovements").collect();
+    const defectPeriod = allDefectMovements.filter(
+      (m) => m.movedAt >= periodStart,
+    );
+    const defectInRows = defectPeriod.filter((m) => m.type === "in");
+    const defectOutRows = defectPeriod.filter((m) => m.type === "out");
+    const defectInQty = defectInRows.reduce((s, m) => s + m.quantity, 0);
+    const defectOutQty = defectOutRows.reduce((s, m) => s + m.quantity, 0);
+    const defectOutHpp = defectOutRows.reduce(
+      (s, m) => s + (m.totalHpp ?? 0),
+      0,
+    );
+    const defectRevenue = defectOutRows.reduce(
+      (s, m) => s + (m.sellingPrice ?? 0) * m.quantity,
+      0,
+    );
+    const defectInHpp = defectInRows.reduce(
+      (s, m) => s + m.quantity * (m.unitCost ?? 0),
+      0,
+    );
+    const defectOutCount = defectOutRows.length;
+    const defectInCount = defectInRows.length;
+
+    // Nilai & jumlah stok defect saat ini (hanya produk aktif).
+    const activeIds = new Set(active.map((p) => p._id));
+    const openDefectBatches = allDefectBatches.filter(
+      (b) => activeIds.has(b.productId) && b.quantity > 0,
+    );
+    const defectStockQty = openDefectBatches.reduce(
+      (s, b) => s + b.quantity,
+      0,
+    );
+    const defectStockValue = openDefectBatches.reduce(
+      (s, b) => s + b.quantity * (b.unitCost ?? 0),
+      0,
+    );
+
+    // Breakdown defect per produk (periode + stok saat ini).
+    const defectProductMap = new Map<
+      Id<"products">,
+      {
+        inQty: number;
+        outQty: number;
+        outHpp: number;
+        revenue: number;
+        fromReturnQty: number;
+        stock: number;
+        stockValue: number;
+      }
+    >();
+    for (const b of openDefectBatches) {
+      const e =
+        defectProductMap.get(b.productId) ??
+        {
+          inQty: 0,
+          outQty: 0,
+          outHpp: 0,
+          revenue: 0,
+          fromReturnQty: 0,
+          stock: 0,
+          stockValue: 0,
+        };
+      e.stock += b.quantity;
+      e.stockValue += b.quantity * (b.unitCost ?? 0);
+      defectProductMap.set(b.productId, e);
+    }
+    for (const m of defectPeriod) {
+      const e =
+        defectProductMap.get(m.productId) ??
+        {
+          inQty: 0,
+          outQty: 0,
+          outHpp: 0,
+          revenue: 0,
+          fromReturnQty: 0,
+          stock: 0,
+          stockValue: 0,
+        };
+      if (m.type === "in") {
+        e.inQty += m.quantity;
+        if (m.origin === "return") e.fromReturnQty += m.quantity;
+      } else {
+        e.outQty += m.quantity;
+        e.outHpp += m.totalHpp ?? 0;
+        e.revenue += (m.sellingPrice ?? 0) * m.quantity;
+      }
+      defectProductMap.set(m.productId, e);
+    }
+    const defectProducts = Array.from(defectProductMap.entries())
+      .map(([productId, v]) => {
+        const p = productInfo.get(productId);
+        return {
+          productId,
+          name: p
+            ? [p.name, p.color, p.size]
+                .filter((x) => x && x !== "-")
+                .join(" · ")
+            : "(produk dihapus)",
+          code: p?.code ?? "-",
+          unit: p?.unit ?? "pcs",
+          defectSellingPrice: p?.defectSellingPrice,
+          ...v,
+        };
+      })
+      .sort((a, b) => b.inQty + b.outQty - (a.inQty + a.outQty));
+
+    // Asal barang defect pada periode ini.
+    const defectFromReturn = defectInRows
+      .filter((m) => m.origin === "return")
+      .reduce((s, m) => s + m.quantity, 0);
+    const defectFromManual = defectInRows
+      .filter((m) => m.origin !== "return")
+      .reduce((s, m) => s + m.quantity, 0);
+    // Rasio defect: defect masuk vs total barang masuk (normal + defect).
+    const periodInQty = allMovements
+      .filter((m) => m.movedAt >= periodStart && m.type === "in")
+      .reduce((s, m) => s + m.quantity, 0);
+    const defectInRatio =
+      periodInQty + defectInQty > 0
+        ? (defectInQty / (periodInQty + defectInQty)) * 100
+        : 0;
+    const prevDefectQty = allDefectMovements
+      .filter(
+        (m) =>
+          m.type === "in" && m.movedAt >= prevStart && m.movedAt < periodStart,
+      )
+      .reduce((s, m) => s + m.quantity, 0);
+
+    // Tren defect harian (untuk grafik kecil).
+    const defectDaily: Array<{ day: string; inQty: number; outQty: number }> =
+      [];
+    for (const s of dayStarts) {
+      const e = s + 86_400_000;
+      const dRows = allDefectMovements.filter(
+        (m) => m.movedAt >= s && m.movedAt < e,
+      );
+      defectDaily.push({
+        day: new Intl.DateTimeFormat("id-ID", {
+          timeZone: "Asia/Jakarta",
+          day: "numeric",
+          month: "short",
+        }).format(s),
+        inQty: dRows
+          .filter((m) => m.type === "in")
+          .reduce((acc, m) => acc + m.quantity, 0),
+        outQty: dRows
+          .filter((m) => m.type === "out")
+          .reduce((acc, m) => acc + m.quantity, 0),
+      });
+    }
     const platformMap = new Map<string, { qty: number; txns: number }>();
     const expeditionMap = new Map<string, { qty: number; txns: number }>();
     for (const m of period) {
@@ -851,6 +1035,23 @@ export const getAnalytics = query({
       returnReasons,
       returnProducts,
       noRefOut,
+      defect: {
+        stockQty: defectStockQty,
+        stockValue: defectStockValue,
+        inQty: defectInQty,
+        inCount: defectInCount,
+        inHpp: defectInHpp,
+        outQty: defectOutQty,
+        outCount: defectOutCount,
+        outHpp: defectOutHpp,
+        revenue: defectRevenue,
+        fromReturnQty: defectFromReturn,
+        fromManualQty: defectFromManual,
+        inRatio: defectInRatio,
+        prevInQty: prevDefectQty,
+        products: defectProducts,
+        daily: defectDaily,
+      },
       platforms: Array.from(platformMap.entries()).map(([k, v]) => ({ name: k, ...v })),
       expeditions: Array.from(expeditionMap.entries()).map(([k, v]) => ({ name: k, ...v })),
       staffBreakdown,
@@ -1337,6 +1538,422 @@ export const reviveProduct = mutation({
   },
 });
 
+/* ------------------------- Stok Barang Defect ------------------------- */
+
+/** Alokasi FIFO khusus stok defect (batch defect tertua dulu). */
+async function allocateDefectFifo(
+  ctx: { db: DbReader },
+  productId: Id<"products">,
+  quantity: number,
+): Promise<Array<{ batchId: Id<"defectBatches">; quantity: number }>> {
+  const batches = (
+    await ctx.db
+      .query("defectBatches")
+      .withIndex("by_product", (q) => q.eq("productId", productId))
+      .collect()
+  )
+    .filter((b) => b.quantity > 0)
+    .sort(
+      (a, b) => a.receivedAt - b.receivedAt || a._creationTime - b._creationTime,
+    );
+  const total = batches.reduce((s, b) => s + b.quantity, 0);
+  if (total < quantity) {
+    throw new Error(
+      `Stok defect tidak cukup. Sisa: ${total}, diminta: ${quantity}.`,
+    );
+  }
+  let remaining = quantity;
+  const allocations: Array<{
+    batchId: Id<"defectBatches">;
+    quantity: number;
+  }> = [];
+  for (const b of batches) {
+    if (remaining <= 0) break;
+    const take = Math.min(b.quantity, remaining);
+    allocations.push({ batchId: b._id, quantity: take });
+    remaining -= take;
+  }
+  return allocations;
+}
+
+/**
+ * Barang defect MASUK ke stok defect (dipisah dari stok normal).
+ * origin: "manual" (input langsung) | "opname".
+ * Untuk retur yang langsung dialihkan ke defect, gunakan recordReturn
+ * dengan toDefect: true.
+ */
+export const defectStockIn = mutation({
+  args: {
+    productId: v.id("products"),
+    quantity: v.number(),
+    unitCost: v.optional(v.number()),
+    receivedAt: v.optional(v.number()),
+    origin: v.optional(
+      v.union(v.literal("return"), v.literal("manual"), v.literal("opname")),
+    ),
+    reference: v.optional(v.string()),
+    note: v.optional(v.string()),
+  },
+  handler: async (
+    ctx,
+    { productId, quantity, unitCost, receivedAt, origin, reference, note },
+  ) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw new Error("Jumlah harus lebih dari 0.");
+    }
+    const product = await ctx.db.get(productId);
+    if (!product) throw new Error("Produk tidak ditemukan.");
+    const user = await ctx.db.get(userId);
+    const now = Date.now();
+    const effOrigin = origin ?? "manual";
+
+    const batchId = await ctx.db.insert("defectBatches", {
+      productId,
+      quantity,
+      initialQuantity: quantity,
+      unitCost: unitCost ?? product.defaultCost ?? undefined,
+      source: effOrigin,
+      receivedAt: receivedAt ?? now,
+      note: note?.trim() || undefined,
+      createdBy: userId,
+    });
+
+    await ctx.db.insert("defectMovements", {
+      productId,
+      type: "in",
+      quantity,
+      unitCost: unitCost ?? product.defaultCost ?? undefined,
+      batchId,
+      origin: effOrigin,
+      reference: reference?.trim() || undefined,
+      note: note?.trim() || undefined,
+      movedAt: receivedAt ?? now,
+      createdBy: userId,
+      createdByName: user?.name ?? user?.email ?? undefined,
+    });
+
+    return { batchId };
+  },
+});
+
+/**
+ * Barang defect KELUAR dari stok defect (FIFO batch defect), dengan harga
+ * jual defect sendiri. Return HPP alokasi & estimasi margin.
+ */
+export const defectStockOut = mutation({
+  args: {
+    productId: v.id("products"),
+    quantity: v.number(),
+    sellingPrice: v.optional(v.number()),
+    reference: v.optional(v.string()),
+    note: v.optional(v.string()),
+  },
+  handler: async (
+    ctx,
+    { productId, quantity, sellingPrice, reference, note },
+  ) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw new Error("Jumlah harus lebih dari 0.");
+    }
+    const product = await ctx.db.get(productId);
+    if (!product) throw new Error("Produk tidak ditemukan.");
+
+    const allocations = await allocateDefectFifo(ctx, productId, quantity);
+    let totalHpp = 0;
+    for (const a of allocations) {
+      const batch = await ctx.db.get(a.batchId);
+      if (!batch) continue;
+      totalHpp += a.quantity * (batch.unitCost ?? 0);
+      await ctx.db.patch(batch._id, {
+        quantity: batch.quantity - a.quantity,
+      });
+    }
+
+    const user = await ctx.db.get(userId);
+    const effPrice = sellingPrice ?? product.defectSellingPrice ?? undefined;
+    const movementId = await ctx.db.insert("defectMovements", {
+      productId,
+      type: "out",
+      quantity,
+      allocations,
+      totalHpp,
+      sellingPrice: effPrice,
+      reference: reference?.trim() || undefined,
+      note: note?.trim() || undefined,
+      movedAt: Date.now(),
+      createdBy: userId,
+      createdByName: user?.name ?? user?.email ?? undefined,
+    });
+
+    return {
+      movementId,
+      totalHpp,
+      avgHppOut: totalHpp / quantity,
+      revenue: (effPrice ?? 0) * quantity,
+    };
+  },
+});
+
+/** Daftar stok defect per produk (dipisah dari stok normal). */
+export const listDefectStock = query({
+  args: { search: v.optional(v.string()) },
+  handler: async (ctx, { search }) => {
+    const all = await ctx.db.query("products").collect();
+    const visible = all.filter((p) => !p.archived && !p.dead);
+    const q = (search ?? "").trim().toLowerCase();
+    const filtered = q
+      ? visible.filter(
+          (p) =>
+            p.name.toLowerCase().includes(q) ||
+            p.code.toLowerCase().includes(q),
+        )
+      : visible;
+
+    const withStock: Array<{
+      productId: Id<"products">;
+      code: string;
+      name: string;
+      color: string;
+      size: string;
+      unit: string;
+      defectStock: number;
+      defectValue: number;
+      avgDefectHpp: number;
+      batchCount: number;
+      sellingPrice?: number;
+      defectSellingPrice?: number;
+    }> = [];
+    for (const p of filtered) {
+      const batches = await ctx.db
+        .query("defectBatches")
+        .withIndex("by_product", (qp) => qp.eq("productId", p._id))
+        .collect();
+      const open = batches.filter((b) => b.quantity > 0);
+      if (open.length === 0) continue;
+      const stock = open.reduce((s, b) => s + b.quantity, 0);
+      const value = open.reduce(
+        (s, b) => s + b.quantity * (b.unitCost ?? 0),
+        0,
+      );
+      withStock.push({
+        productId: p._id,
+        code: p.code,
+        name: [p.name, p.color, p.size]
+          .filter((x) => x && x !== "-")
+          .join(" · "),
+        color: p.color,
+        size: p.size,
+        unit: p.unit,
+        defectStock: stock,
+        defectValue: value,
+        avgDefectHpp: stock > 0 ? value / stock : 0,
+        batchCount: open.length,
+        sellingPrice: p.sellingPrice,
+        defectSellingPrice: p.defectSellingPrice,
+      });
+    }
+    return withStock.sort((a, b) => b.defectStock - a.defectStock);
+  },
+});
+
+/** Riwayat kartu stok defect (opsional filter per produk). */
+export const listDefectMovements = query({
+  args: {
+    productId: v.optional(v.id("products")),
+    type: v.optional(v.union(v.literal("in"), v.literal("out"))),
+    limit: v.optional(v.number()),
+  },
+  handler: async (ctx, { productId, type, limit }) => {
+    let rows = await ctx.db.query("defectMovements").collect();
+    rows = rows.filter(
+      (m) =>
+        (!productId || m.productId === productId) && (!type || m.type === type),
+    );
+    rows.sort((a, b) => b.movedAt - a.movedAt || b._creationTime - a._creationTime);
+    if (limit && limit > 0) rows = rows.slice(0, limit);
+    return await Promise.all(
+      rows.map(async (m) => {
+        const product = await ctx.db.get(m.productId);
+        return {
+          ...m,
+          productName: product?.name ?? "(produk dihapus)",
+          productCode: product?.code ?? "-",
+          unit: product?.unit ?? "pcs",
+        };
+      }),
+    );
+  },
+});
+
+/** Atur harga jual khusus barang defect per produk. */
+export const setDefectPrice = mutation({
+  args: {
+    productId: v.id("products"),
+    defectSellingPrice: v.optional(v.number()),
+  },
+  handler: async (ctx, { productId, defectSellingPrice }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    if (
+      defectSellingPrice !== undefined &&
+      (!Number.isFinite(defectSellingPrice) || defectSellingPrice < 0)
+    ) {
+      throw new Error("Harga jual tidak valid.");
+    }
+    await ctx.db.patch(productId, {
+      defectSellingPrice: defectSellingPrice ?? undefined,
+    });
+  },
+});
+
+/**
+ * Alihkan retur yang sudah tercatat (dari pelanggan) ke stok defect:
+ * barang dikeluarkan lagi dari stok normal, lalu masuk ke stok defect.
+ * Hanya atasan.
+ */
+export const divertReturnToDefect = mutation({
+  args: {
+    movementId: v.id("movements"),
+    note: v.optional(v.string()),
+  },
+  handler: async (ctx, { movementId, note }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const user = await ctx.db.get(userId);
+    if (user?.warehouseRole !== "supervisor") {
+      throw new Error(
+        "Hanya atasan yang dapat mengalihkan retur ke stok defect.",
+      );
+    }
+
+    const m = await ctx.db.get(movementId);
+    if (!m) throw new Error("Transaksi retur tidak ditemukan.");
+    if (!m.isReturn || m.type !== "in") {
+      throw new Error(
+        "Hanya retur DARI PELANGGAN (barang masuk) yang bisa dialihkan.",
+      );
+    }
+    if (m.toDefect) {
+      throw new Error("Retur ini sudah masuk ke stok defect.");
+    }
+
+    const product = await ctx.db.get(m.productId);
+    if (!product) throw new Error("Produk tidak ditemukan.");
+
+    // 1. Tarik barang dari stok normal (batch masuk tadi dikurangi lagi).
+    const batch =
+      (m.batchId ? await ctx.db.get(m.batchId) : undefined) ??
+      (await ctx.db
+        .query("stockBatches")
+        .withIndex("by_product", (q) => q.eq("productId", m.productId))
+        .collect()
+        .then((rows) =>
+          rows.find(
+            (b) =>
+              b.receivedAt === m.movedAt && b.initialQuantity === m.quantity,
+          ),
+        ));
+    if (batch) {
+      const remaining = batch.quantity - m.quantity;
+      if (remaining > 0) {
+        await ctx.db.patch(batch._id, { quantity: remaining });
+      } else {
+        await ctx.db.delete(batch._id);
+      }
+    }
+
+    // 2. Masukkan ke stok defect (HPP defect mengikuti batch normal asal).
+    const unitCost = batch?.unitCost ?? product.defaultCost ?? undefined;
+    const now = Date.now();
+    const defectBatchId = await ctx.db.insert("defectBatches", {
+      productId: m.productId,
+      quantity: m.quantity,
+      initialQuantity: m.quantity,
+      unitCost,
+      source: "return",
+      receivedAt: now,
+      note: note?.trim() || "Alih dari retur pelanggan",
+      createdBy: userId,
+    });
+    await ctx.db.insert("defectMovements", {
+      productId: m.productId,
+      type: "in",
+      quantity: m.quantity,
+      unitCost,
+      batchId: defectBatchId,
+      origin: "return",
+      originMovementId: m._id,
+      reference: m.reference,
+      note: note?.trim() || "Alih dari retur pelanggan",
+      movedAt: now,
+      createdBy: userId,
+      createdByName: user?.name ?? user?.email ?? undefined,
+    });
+
+    // 3. Tandai movement retur asal.
+    await ctx.db.patch(m._id, { toDefect: true });
+
+    return { ok: true as const };
+  },
+});
+
+/**
+ * Hapus riwayat stok defect dan kembalikan efeknya ke stok defect:
+ *  - "out" → alokasi FIFO dikembalikan ke batch defect.
+ *  - "in" → batch defect dikurangi/dihapus.
+ * Hanya atasan dengan PIN.
+ */
+export const deleteDefectMovement = mutation({
+  args: { id: v.id("defectMovements"), pin: v.string() },
+  handler: async (ctx, { id, pin }) => {
+    await requireSupervisorWithPin(ctx, pin);
+
+    const m = await ctx.db.get(id);
+    if (!m) throw new Error("Transaksi defect tidak ditemukan.");
+
+    if (m.type === "out") {
+      if (m.allocations) {
+        for (const a of m.allocations) {
+          const batch = await ctx.db.get(a.batchId);
+          if (!batch) continue;
+          await ctx.db.patch(batch._id, {
+            quantity: batch.quantity + a.quantity,
+          });
+        }
+      }
+    } else {
+      const batch =
+        (m.batchId ? await ctx.db.get(m.batchId) : undefined) ??
+        (await ctx.db
+          .query("defectBatches")
+          .withIndex("by_product", (q) => q.eq("productId", m.productId))
+          .collect()
+          .then((rows) =>
+            rows.find(
+              (b) =>
+                b.receivedAt === m.movedAt &&
+                b.initialQuantity === m.quantity,
+            ),
+          ));
+      if (batch) {
+        const remaining = batch.quantity - m.quantity;
+        if (remaining > 0) {
+          await ctx.db.patch(batch._id, { quantity: remaining });
+        } else {
+          await ctx.db.delete(batch._id);
+        }
+      }
+    }
+
+    await ctx.db.delete(id);
+    return { ok: true as const };
+  },
+});
+
 /**
  * Hapus permanen produk beserta seluruh batch & riwayatnya.
  * Stok produk ini langsung hilang dari nilai persediaan.
@@ -1369,6 +1986,22 @@ export const deleteProduct = mutation({
       .withIndex("by_product", (q) => q.eq("productId", id))
       .collect();
     for (const m of movements) {
+      await ctx.db.delete(m._id);
+    }
+
+    // Hapus juga seluruh data stok defect produk ini.
+    const defectBatches = await ctx.db
+      .query("defectBatches")
+      .withIndex("by_product", (q) => q.eq("productId", id))
+      .collect();
+    for (const b of defectBatches) {
+      await ctx.db.delete(b._id);
+    }
+    const defectMovements = await ctx.db
+      .query("defectMovements")
+      .withIndex("by_product", (q) => q.eq("productId", id))
+      .collect();
+    for (const m of defectMovements) {
       await ctx.db.delete(m._id);
     }
 

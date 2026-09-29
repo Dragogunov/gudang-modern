@@ -3,6 +3,14 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -19,14 +27,18 @@ import {
   BarChart3,
   Coins,
   Loader2,
+  Lock,
   PackageCheck,
   PackageX,
+  Pencil,
   RotateCcw,
   Search,
+  Trash2,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
+import { useAuth } from "@/hooks/use-auth";
 
 type ProductOption = {
   _id: Id<"products">;
@@ -48,6 +60,7 @@ type ReturnRow = {
   unit: string;
   returnReason?: string;
   reference?: string;
+  note?: string;
   createdByName?: string;
 };
 
@@ -92,6 +105,11 @@ export default function Retur() {
   const [reason, setReason] = useState(REASONS[0]);
   const [reference, setReference] = useState("");
   const [saving, setSaving] = useState(false);
+
+  const { user } = useAuth();
+  const isSupervisor = user?.warehouseRole === "supervisor";
+  const [editingReturn, setEditingReturn] = useState<ReturnRow | null>(null);
+  const [deletingReturn, setDeletingReturn] = useState<ReturnRow | null>(null);
 
   const returnRows = useMemo(
     () => (returns ?? []).filter((m) => m.isReturn),
@@ -418,6 +436,28 @@ export default function Retur() {
                         {m.type === "in" ? "dari pelanggan" : "ke supplier"}
                       </p>
                     </div>
+                    {isSupervisor && (
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="size-8 text-muted-foreground hover:text-foreground"
+                          aria-label="Ubah retur"
+                          onClick={() => setEditingReturn(m)}
+                        >
+                          <Pencil className="size-3.5" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="size-8 text-muted-foreground hover:text-destructive"
+                          aria-label="Hapus retur"
+                          onClick={() => setDeletingReturn(m)}
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </CardContent>
@@ -425,7 +465,276 @@ export default function Retur() {
           )}
         </>
       )}
+
+      <ReturnEditDialog
+        ret={editingReturn}
+        onClose={() => setEditingReturn(null)}
+      />
+      <ReturnDeleteDialog
+        ret={deletingReturn}
+        onClose={() => setDeletingReturn(null)}
+      />
     </div>
+  );
+}
+
+/* ==================== Edit / hapus riwayat retur ==================== */
+
+function ReturnEditDialog({
+  ret,
+  onClose,
+}: {
+  ret: ReturnRow | null;
+  onClose: () => void;
+}) {
+  const updateReturn = useMutation(api.warehouse.updateReturn);
+  const [qty, setQty] = useState("");
+  const [reason, setReason] = useState(REASONS[0]);
+  const [customReason, setCustomReason] = useState("");
+  const [reference, setReference] = useState("");
+  const [note, setNote] = useState("");
+  const [pin, setPin] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const [lastId, setLastId] = useState<string | null>(null);
+  if (ret && ret._id !== lastId) {
+    setLastId(ret._id);
+    setQty(String(ret.quantity));
+    const known = REASONS.includes(ret.returnReason ?? "");
+    setReason(known ? (ret.returnReason as string) : "Lainnya");
+    setCustomReason(!known && ret.returnReason ? ret.returnReason : "");
+    setReference(ret.reference ?? "");
+    setNote(ret.note ?? "");
+    setPin("");
+  }
+  if (!ret && lastId !== null) {
+    setLastId(null);
+  }
+
+  const finalReason =
+    reason === "Lainnya" ? customReason.trim() || "Lainnya" : reason;
+
+  const handleSubmit = async () => {
+    if (!ret) return;
+    const n = parseInt(qty, 10);
+    if (!Number.isFinite(n) || n <= 0) {
+      toast.error("Jumlah harus lebih dari 0.");
+      return;
+    }
+    if (!pin.trim()) {
+      toast.error("Masukkan PIN atasan untuk konfirmasi.");
+      return;
+    }
+    setSaving(true);
+    try {
+      await updateReturn({
+        id: ret._id as never,
+        quantity: n,
+        returnReason: finalReason,
+        reference: reference.trim() || undefined,
+        note: note.trim() || undefined,
+        pin: pin.trim(),
+      });
+      toast.success("Retur diperbarui — stok menyesuaikan otomatis.");
+      onClose();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal memperbarui.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={ret !== null} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Pencil className="size-4" />
+            Ubah Retur
+          </DialogTitle>
+          <DialogDescription>
+            {ret
+              ? `${ret.productName} · ${ret.type === "in" ? "dari pelanggan" : "ke supplier"} · ${formatDateTime(ret.movedAt)}`
+              : ""}
+          </DialogDescription>
+        </DialogHeader>
+        {ret && (
+          <div className="grid gap-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-1.5">
+                <Label htmlFor="ret-e-qty">Jumlah ({ret.unit})</Label>
+                <Input
+                  id="ret-e-qty"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  value={qty}
+                  onChange={(e) => setQty(e.target.value)}
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="ret-e-reason">Alasan</Label>
+                <select
+                  id="ret-e-reason"
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  className="h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                >
+                  {REASONS.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            {reason === "Lainnya" && (
+              <div className="grid gap-1.5">
+                <Label htmlFor="ret-e-custom">Tulis alasan</Label>
+                <Input
+                  id="ret-e-custom"
+                  value={customReason}
+                  onChange={(e) => setCustomReason(e.target.value)}
+                  placeholder="mis. salah ukuran"
+                />
+              </div>
+            )}
+            <div className="grid gap-1.5">
+              <Label htmlFor="ret-e-ref">Referensi</Label>
+              <Input
+                id="ret-e-ref"
+                value={reference}
+                onChange={(e) => setReference(e.target.value)}
+                placeholder="No. pesanan / resi"
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="ret-e-note">Catatan</Label>
+              <Input
+                id="ret-e-note"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Catatan tambahan"
+              />
+            </div>
+            <div className="grid gap-1.5">
+              <Label
+                htmlFor="ret-e-pin"
+                className="flex items-center gap-1.5"
+              >
+                <Lock className="size-3.5" />
+                PIN atasan
+              </Label>
+              <Input
+                id="ret-e-pin"
+                type="password"
+                inputMode="numeric"
+                value={pin}
+                onChange={(e) => setPin(e.target.value)}
+                placeholder="Konfirmasi dengan PIN"
+              />
+            </div>
+          </div>
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={saving}>
+            Batal
+          </Button>
+          <Button onClick={handleSubmit} disabled={saving} className="gap-2">
+            {saving && <Loader2 className="size-4 animate-spin" />}
+            Simpan
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ReturnDeleteDialog({
+  ret,
+  onClose,
+}: {
+  ret: ReturnRow | null;
+  onClose: () => void;
+}) {
+  const deleteReturn = useMutation(api.warehouse.deleteReturn);
+  const [pin, setPin] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const handleSubmit = async () => {
+    if (!ret) return;
+    if (!pin.trim()) {
+      toast.error("Masukkan PIN atasan untuk konfirmasi.");
+      return;
+    }
+    setSaving(true);
+    try {
+      await deleteReturn({ id: ret._id as never, pin: pin.trim() });
+      toast.success("Retur dihapus — stok dikembalikan semula.");
+      onClose();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menghapus.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={ret !== null} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-destructive">
+            <Trash2 className="size-4" />
+            Hapus Retur?
+          </DialogTitle>
+          <DialogDescription>
+            {ret
+              ? `${ret.productName} · ${ret.type === "in" ? "+" : "−"}${ret.quantity} ${ret.unit} · ${formatDateTime(ret.movedAt)}`
+              : ""}
+          </DialogDescription>
+        </DialogHeader>
+        {ret && (
+          <div className="grid gap-3">
+            <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+              {ret.type === "in"
+                ? "Stok akan DIKURANGI kembali (barang tidak lagi dihitung kembali ke gudang)."
+                : "Stok akan DIKEMBALIKAN ke batch FIFO (barang tidak lagi keluar)."}
+              {" "}
+              Tindakan ini tidak bisa dibatalkan.
+            </p>
+            <div className="grid gap-1.5">
+              <Label htmlFor="ret-d-pin" className="flex items-center gap-1.5">
+                <Lock className="size-3.5" />
+                PIN atasan
+              </Label>
+              <Input
+                id="ret-d-pin"
+                type="password"
+                inputMode="numeric"
+                value={pin}
+                onChange={(e) => setPin(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
+                placeholder="Konfirmasi dengan PIN"
+              />
+            </div>
+          </div>
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={saving}>
+            Batal
+          </Button>
+          <Button
+            variant="destructive"
+            onClick={handleSubmit}
+            disabled={saving}
+            className="gap-2"
+          >
+            {saving && <Loader2 className="size-4 animate-spin" />}
+            Hapus Retur
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

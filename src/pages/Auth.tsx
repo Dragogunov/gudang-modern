@@ -3,18 +3,14 @@ import {
   Card,
   CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import {
-  InputOTP,
-  InputOTPGroup,
-  InputOTPSlot,
-} from "@/components/ui/input-otp";
-
+import { Label } from "@/components/ui/label";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/hooks/use-auth";
+import { useAuthActions } from "@convex-dev/auth/react";
 import { Logo } from "@/components/Logo";
 import { ArrowRight, Loader2, Mail, UserRound } from "lucide-react";
 import { Suspense, useEffect, useState } from "react";
@@ -35,57 +31,57 @@ function resolveRedirectAfterAuth(
 }
 
 function Auth({ redirectAfterAuth }: AuthProps = {}) {
-  const { isLoading: authLoading, isAuthenticated, signIn } = useAuth();
+  const { isLoading: authLoading, isAuthenticated } = useAuth();
+  const { signIn } = useAuthActions();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirect = resolveRedirectAfterAuth(
     searchParams.get("returnTo"),
     redirectAfterAuth,
   );
-  const [step, setStep] = useState<"signIn" | { email: string }>("signIn");
-  const [otp, setOtp] = useState("");
+
+  const [mode, setMode] = useState<"signIn" | "signUp">("signIn");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Sudah masuk? Langsung ke dashboard — tanpa kode verifikasi email.
   useEffect(() => {
     if (!authLoading && isAuthenticated) {
       navigate(redirect);
     }
   }, [authLoading, isAuthenticated, navigate, redirect]);
 
-  const handleEmailSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setIsLoading(true);
     setError(null);
     try {
-      const formData = new FormData(event.currentTarget);
-      await signIn("email-otp", formData);
-      setStep({ email: formData.get("email") as string });
-      setIsLoading(false);
-    } catch (error) {
-      console.error("Email sign-in error:", error);
-      setError(
-        error instanceof Error
-          ? error.message
-          : "Gagal mengirim kode. Silakan coba lagi.",
-      );
-      setIsLoading(false);
-    }
-  };
-
-  const handleOtpSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setIsLoading(true);
-    setError(null);
-    try {
-      const formData = new FormData(event.currentTarget);
-      await signIn("email-otp", formData);
+      await signIn("password", {
+        email: email.trim(),
+        password,
+        ...(name.trim() ? { name: name.trim() } : {}),
+        flow: mode,
+      });
       navigate(redirect);
-    } catch (error) {
-      console.error("OTP verification error:", error);
-      setError("Kode verifikasi yang Anda masukkan salah.");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (/already exists/i.test(msg)) {
+        setError(
+          "Email sudah terdaftar. Silakan masuk dengan kata sandi Anda.",
+        );
+      } else if (/invalid/i.test(msg) || /incorrect/i.test(msg)) {
+        setError("Email atau kata sandi salah. Coba lagi.");
+      } else {
+        setError(
+          mode === "signUp"
+            ? "Gagal mendaftar. Periksa kembali data Anda."
+            : "Gagal masuk. Periksa email & kata sandi Anda.",
+        );
+      }
       setIsLoading(false);
-      setOtp("");
     }
   };
 
@@ -126,156 +122,123 @@ function Auth({ redirectAfterAuth }: AuthProps = {}) {
           </div>
 
           <Card className="rounded-2xl border-border/70 card-soft">
-            {step === "signIn" ? (
-              <>
-                <CardHeader className="pb-2 text-center">
-                  <CardTitle className="text-lg">Masuk / Daftar</CardTitle>
-                  <CardDescription>
-                    Masukkan email Anda untuk menerima kode verifikasi
-                  </CardDescription>
-                </CardHeader>
-                <form onSubmit={handleEmailSubmit}>
-                  <CardContent>
-                    <div className="relative">
-                      <Mail className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                      <Input
-                        name="email"
-                        placeholder="nama@contoh.com"
-                        type="email"
-                        className="h-11 pl-9"
-                        disabled={isLoading}
-                        required
-                      />
-                    </div>
-                    {error && (
-                      <p className="mt-2 text-sm text-destructive">{error}</p>
-                    )}
-                    <Button
-                      type="submit"
-                      className="mt-4 h-11 w-full gap-2"
-                      disabled={isLoading}
-                    >
-                      {isLoading ? (
-                        <Loader2 className="size-4 animate-spin" />
-                      ) : (
-                        <>
-                          Kirim Kode
-                          <ArrowRight className="size-4" />
-                        </>
-                      )}
-                    </Button>
+            <CardHeader className="pb-2 text-center">
+              <CardTitle className="text-lg">
+                {mode === "signIn" ? "Masuk" : "Daftar Akun"}
+              </CardTitle>
+              <CardDescription>
+                {mode === "signIn"
+                  ? "Masuk dengan email & kata sandi Anda"
+                  : "Buat akun baru dengan email & kata sandi"}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Tabs
+                value={mode}
+                onValueChange={(v) => {
+                  setMode(v as "signIn" | "signUp");
+                  setError(null);
+                }}
+              >
+                <TabsList className="mb-4 grid w-full grid-cols-2">
+                  <TabsTrigger value="signIn">Masuk</TabsTrigger>
+                  <TabsTrigger value="signUp">Daftar</TabsTrigger>
+                </TabsList>
+              </Tabs>
 
-                    <div className="my-4 flex items-center gap-3">
-                      <span className="h-px flex-1 bg-border" />
-                      <span className="text-xs uppercase text-muted-foreground">
-                        atau
-                      </span>
-                      <span className="h-px flex-1 bg-border" />
-                    </div>
+              <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+                {mode === "signUp" && (
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="auth-name">Nama lengkap</Label>
+                    <Input
+                      id="auth-name"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Nama Anda"
+                      autoComplete="name"
+                      disabled={isLoading}
+                    />
+                  </div>
+                )}
+                <div className="grid gap-1.5">
+                  <Label htmlFor="auth-email">Email</Label>
+                  <div className="relative">
+                    <Mail className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      id="auth-email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="nama@contoh.com"
+                      type="email"
+                      className="h-11 pl-9"
+                      autoComplete="email"
+                      disabled={isLoading}
+                      required
+                    />
+                  </div>
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="auth-password">Kata sandi</Label>
+                  <Input
+                    id="auth-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={
+                      mode === "signUp"
+                        ? "Minimal 8 karakter"
+                        : "Kata sandi Anda"
+                    }
+                    type="password"
+                    className="h-11"
+                    autoComplete={
+                      mode === "signUp" ? "new-password" : "current-password"
+                    }
+                    minLength={8}
+                    disabled={isLoading}
+                    required
+                  />
+                </div>
+                {error && <p className="text-sm text-destructive">{error}</p>}
+                <Button
+                  type="submit"
+                  className="mt-1 h-11 w-full gap-2"
+                  disabled={isLoading || !email.trim() || password.length < 8}
+                >
+                  {isLoading ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <>
+                      {mode === "signIn" ? "Masuk" : "Daftar & Masuk"}
+                      <ArrowRight className="size-4" />
+                    </>
+                  )}
+                </Button>
+              </form>
 
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="h-11 w-full gap-2"
-                      onClick={handleGuestLogin}
-                      disabled={isLoading}
-                    >
-                      <UserRound className="size-4" />
-                      Masuk sebagai Tamu
-                    </Button>
-                  </CardContent>
-                </form>
-              </>
-            ) : (
-              <>
-                <CardHeader className="pb-2 text-center">
-                  <CardTitle className="text-lg">Cek email Anda</CardTitle>
-                  <CardDescription>
-                    Kami mengirim 6 digit kode ke {step.email}
-                  </CardDescription>
-                </CardHeader>
-                <form onSubmit={handleOtpSubmit}>
-                  <CardContent className="pb-2">
-                    <input type="hidden" name="email" value={step.email} />
-                    <input type="hidden" name="code" value={otp} />
-                    <div className="flex justify-center">
-                      <InputOTP
-                        value={otp}
-                        onChange={setOtp}
-                        maxLength={6}
-                        disabled={isLoading}
-                        onKeyDown={(e) => {
-                          if (
-                            e.key === "Enter" &&
-                            otp.length === 6 &&
-                            !isLoading
-                          ) {
-                            const form = (e.target as HTMLElement).closest(
-                              "form",
-                            );
-                            form?.requestSubmit();
-                          }
-                        }}
-                      >
-                        <InputOTPGroup>
-                          {Array.from({ length: 6 }).map((_, index) => (
-                            <InputOTPSlot key={index} index={index} />
-                          ))}
-                        </InputOTPGroup>
-                      </InputOTP>
-                    </div>
-                    {error && (
-                      <p className="mt-2 text-center text-sm text-destructive">
-                        {error}
-                      </p>
-                    )}
-                    <p className="mt-4 text-center text-sm text-muted-foreground">
-                      Tidak menerima kode?{" "}
-                      <Button
-                        variant="link"
-                        className="h-auto p-0"
-                        onClick={() => setStep("signIn")}
-                      >
-                        Coba lagi
-                      </Button>
-                    </p>
-                  </CardContent>
-                  <CardFooter className="flex-col gap-2">
-                    <Button
-                      type="submit"
-                      className="h-11 w-full"
-                      disabled={isLoading || otp.length !== 6}
-                    >
-                      {isLoading ? (
-                        <>
-                          <Loader2 className="mr-2 size-4 animate-spin" />
-                          Memverifikasi…
-                        </>
-                      ) : (
-                        <>
-                          Verifikasi
-                          <ArrowRight className="ml-2 size-4" />
-                        </>
-                      )}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      onClick={() => setStep("signIn")}
-                      disabled={isLoading}
-                      className="w-full"
-                    >
-                      Ganti email
-                    </Button>
-                  </CardFooter>
-                </form>
-              </>
-            )}
+              <div className="my-4 flex items-center gap-3">
+                <span className="h-px flex-1 bg-border" />
+                <span className="text-xs uppercase text-muted-foreground">
+                  atau
+                </span>
+                <span className="h-px flex-1 bg-border" />
+              </div>
+
+              <Button
+                type="button"
+                variant="outline"
+                className="h-11 w-full gap-2"
+                onClick={handleGuestLogin}
+                disabled={isLoading}
+              >
+                <UserRound className="size-4" />
+                Masuk sebagai Tamu
+              </Button>
+            </CardContent>
           </Card>
 
           <p className="mt-6 text-center text-xs text-muted-foreground">
-            Alat kerja internal tim gudang Azane. Gunakan email kerja Anda
-            atau lanjutkan sebagai tamu untuk mencoba.
+            Alat kerja internal tim gudang Azane. Tanpa kode verifikasi email —
+            cukup email &amp; kata sandi.
           </p>
         </div>
       </div>

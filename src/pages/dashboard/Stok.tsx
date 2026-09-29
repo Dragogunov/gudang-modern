@@ -20,20 +20,35 @@ import {
   ArrowUpRight,
   Boxes,
   ChevronRight,
+  CircleOff,
   Layers,
   Loader2,
   Plus,
+  RotateCcw,
   Search,
+  Trash2,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
+import { useAuth } from "@/hooks/use-auth";
 
 export default function Stok() {
   const [search, setSearch] = useState("");
   const [addOpen, setAddOpen] = useState(false);
+  const [deadTarget, setDeadTarget] = useState<
+    { _id: string; name: string } | null
+  >(null);
+  const [deleteTarget, setDeleteTarget] = useState<
+    { _id: string; name: string } | null
+  >(null);
+
+  const { user } = useAuth();
+  const isSupervisor = user?.warehouseRole === "supervisor";
 
   const products = useQuery(api.warehouse.listProducts, {});
+  const deadProducts = useQuery(api.warehouse.listDeadProducts, {});
+  const reviveProduct = useMutation(api.warehouse.reviveProduct);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -201,6 +216,33 @@ export default function Stok() {
                       Keluar
                     </Link>
                   </Button>
+                  {isSupervisor && (
+                    <div className="ml-auto flex items-center gap-0.5">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 gap-1.5 px-2 text-xs text-muted-foreground hover:text-amber-600 dark:hover:text-amber-400"
+                        aria-label="Tandai produk mati"
+                        onClick={() =>
+                          setDeadTarget({ _id: p._id, name: p.name })
+                        }
+                      >
+                        <CircleOff className="size-3.5" />
+                        Mati
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 gap-1.5 px-2 text-xs text-muted-foreground hover:text-destructive"
+                        aria-label="Hapus produk"
+                        onClick={() =>
+                          setDeleteTarget({ _id: p._id, name: p.name })
+                        }
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
+                    </div>
+                  )}
                 </div>
               </CardContent>
             </Card>
@@ -208,8 +250,245 @@ export default function Stok() {
         </div>
       )}
 
+      {/* Produk mati (dikecualikan dari stok & nilai persediaan) */}
+      {isSupervisor && deadProducts !== undefined && deadProducts.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-muted-foreground">
+            <CircleOff className="size-4" />
+            Produk mati ({deadProducts.length})
+            <span className="font-normal normal-case tracking-normal">
+              — tidak terhitung di stok & nilai persediaan
+            </span>
+          </h2>
+          <Card className="rounded-2xl border-border/70 card-soft">
+            <CardContent className="divide-y divide-border/60 p-0">
+              {deadProducts.map((p) => (
+                <div key={p._id} className="flex items-center gap-3 px-4 py-3">
+                  <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                    <CircleOff className="size-4.5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">
+                      {p.name}
+                      {p.color !== "-" && ` · ${p.color}`}
+                      {p.size !== "-" && ` · ${p.size}`}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      <span className="font-mono">{p.code}</span> · stok
+                      diarsipkan: {p.stock} {p.unit}
+                      {p.deadNote ? ` · ${p.deadNote}` : ""}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 gap-1.5 text-xs"
+                    onClick={async () => {
+                      try {
+                        await reviveProduct({ id: p._id as never });
+                        toast.success(
+                          `"${p.name}" diaktifkan kembali — stok & nilai ikut dihitung lagi.`,
+                        );
+                      } catch (err) {
+                        toast.error(
+                          err instanceof Error
+                            ? err.message
+                            : "Gagal mengaktifkan produk.",
+                        );
+                      }
+                    }}
+                  >
+                    <RotateCcw className="size-3.5" />
+                    Aktifkan
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-8 gap-1.5 px-2 text-xs text-muted-foreground hover:text-destructive"
+                    aria-label="Hapus produk mati"
+                    onClick={() =>
+                      setDeleteTarget({ _id: p._id, name: p.name })
+                    }
+                  >
+                    <Trash2 className="size-3.5" />
+                  </Button>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
       <AddProductDialog open={addOpen} onClose={() => setAddOpen(false)} />
+
+      <MarkDeadDialog
+        target={deadTarget}
+        onClose={() => setDeadTarget(null)}
+      />
+      <DeleteProductDialog
+        target={deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+      />
     </div>
+  );
+}
+
+/* --------------------- Mark dead / delete dialogs --------------------- */
+
+function MarkDeadDialog({
+  target,
+  onClose,
+}: {
+  target: { _id: string; name: string } | null;
+  onClose: () => void;
+}) {
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+  const markProductDead = useMutation(api.warehouse.markProductDead);
+
+  const handleConfirm = async () => {
+    if (!target) return;
+    setSaving(true);
+    try {
+      await markProductDead({
+        id: target._id as never,
+        note: note.trim() || undefined,
+      });
+      toast.success(
+        `"${target.name}" ditandai mati — dikecualikan dari stok, nilai & KPI.`,
+      );
+      setNote("");
+      onClose();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menyimpan.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={target !== null} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <CircleOff className="size-4 text-amber-600" />
+            Tandai Produk Mati?
+          </DialogTitle>
+          <DialogDescription>
+            {target
+              ? `"${target.name}" akan dikecualikan dari seluruh stok, nilai persediaan, KPI & pemindaian — tapi tidak dihapus dan bisa diaktifkan kembali kapan saja.`
+              : ""}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-3">
+          <div className="grid gap-1.5">
+            <Label htmlFor="dead-note">Catatan (opsional)</Label>
+            <Input
+              id="dead-note"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="mis. tidak diproduksi lagi"
+            />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={saving}>
+            Batal
+          </Button>
+          <Button onClick={handleConfirm} disabled={saving} className="gap-2">
+            {saving && <Loader2 className="size-4 animate-spin" />}
+            Tandai Mati
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DeleteProductDialog({
+  target,
+  onClose,
+}: {
+  target: { _id: string; name: string } | null;
+  onClose: () => void;
+}) {
+  const [confirmText, setConfirmText] = useState("");
+  const [saving, setSaving] = useState(false);
+  const deleteProduct = useMutation(api.warehouse.deleteProduct);
+
+  const handleConfirm = async () => {
+    if (!target) return;
+    setSaving(true);
+    try {
+      await deleteProduct({ id: target._id as never });
+      toast.success(`"${target.name}" beserta seluruh riwayatnya dihapus.`);
+      onClose();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menghapus.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open={target !== null}
+      onOpenChange={(o) => {
+        if (!o) {
+          setConfirmText("");
+          onClose();
+        }
+      }}
+    >
+      <DialogContent className="sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-destructive">
+            <Trash2 className="size-4" />
+            Hapus Produk Permanen?
+          </DialogTitle>
+          <DialogDescription>
+            {target
+              ? `"${target.name}" beserta SEMUA batch & riwayat transaksinya akan dihapus permanen. Stok & nilai persediaan langsung berkurang. Tindakan ini tidak bisa dibatalkan.`
+              : ""}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-3">
+          <div className="grid gap-1.5">
+            <Label htmlFor="del-confirm">
+              Ketik <span className="font-mono font-semibold">HAPUS</span> untuk
+              konfirmasi
+            </Label>
+            <Input
+              id="del-confirm"
+              value={confirmText}
+              onChange={(e) => setConfirmText(e.target.value)}
+              placeholder="HAPUS"
+            />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button
+            variant="outline"
+            onClick={() => {
+              setConfirmText("");
+              onClose();
+            }}
+            disabled={saving}
+          >
+            Batal
+          </Button>
+          <Button
+            variant="destructive"
+            onClick={handleConfirm}
+            disabled={saving || confirmText !== "HAPUS"}
+            className="gap-2"
+          >
+            {saving && <Loader2 className="size-4 animate-spin" />}
+            Hapus Permanen
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

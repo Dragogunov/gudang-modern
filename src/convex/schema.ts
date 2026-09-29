@@ -56,6 +56,11 @@ const schema = defineSchema(
       defaultCost: v.optional(v.number()), // HPP default per unit untuk pengisian cepat
       sellingPrice: v.optional(v.number()), // harga jual per unit (opsional)
       archived: v.optional(v.boolean()),
+      // Produk mati: tidak dilanjutkan — dikecualikan dari seluruh stok,
+      // nilai persediaan, KPI & pemindaian, tapi bisa diaktifkan kembali.
+      dead: v.optional(v.boolean()),
+      deadAt: v.optional(v.number()),
+      deadNote: v.optional(v.string()),
     })
       .index("code", ["code"])
       .index("name", ["name"]),

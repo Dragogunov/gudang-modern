@@ -26,6 +26,8 @@ import {
   Percent,
   RotateCcw,
   Store,
+  Tag,
+  TrendingUp,
   Truck,
   Users,
 } from "lucide-react";
@@ -61,7 +63,7 @@ export default function Laporan() {
   const { user, isLoading } = useAuth();
   const isSupervisor = user?.warehouseRole === "supervisor";
   const [rangeKey, setRangeKey] = useState<string>("7");
-  const [tab, setTab] = useState<"laporan" | "analitik">("laporan");
+  const [tab, setTab] = useState<"laporan" | "analitik" | "harga">("laporan");
 
   const range = useMemo(() => {
     const r = RANGES.find((x) => x.key === rangeKey) ?? RANGES[1];
@@ -205,7 +207,10 @@ export default function Laporan() {
             Rekap aktivitas gudang dan KPI operasional.
           </p>
         </div>
-        <Tabs value={tab} onValueChange={(v) => setTab(v as "laporan" | "analitik")}>
+        <Tabs
+          value={tab}
+          onValueChange={(v) => setTab(v as "laporan" | "analitik" | "harga")}
+        >
           <TabsList className="h-10">
             <TabsTrigger value="laporan" className="gap-1.5">
               <FileBarChart2 className="size-4" />
@@ -214,6 +219,10 @@ export default function Laporan() {
             <TabsTrigger value="analitik" className="gap-1.5">
               <Layers className="size-4" />
               Analitik
+            </TabsTrigger>
+            <TabsTrigger value="harga" className="gap-1.5">
+              <Coins className="size-4" />
+              Harga Jual
             </TabsTrigger>
           </TabsList>
         </Tabs>
@@ -237,7 +246,9 @@ export default function Laporan() {
         <DailyExportButton products={products ?? []} />
       </div>
 
-      {tab === "laporan" ? (
+      {tab === "harga" ? (
+        <PricingView />
+      ) : tab === "laporan" ? (
         /* ------------------- TAB LAPORAN ------------------- */
         movements === undefined || products === undefined ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -460,6 +471,217 @@ function LowStockSection({
           </CardContent>
         </Card>
       )}
+    </div>
+  );
+}
+
+/* ========================== Harga Jual ========================== */
+
+type PricingKpi = {
+  productId: string;
+  name: string;
+  code: string;
+  unit: string;
+  stock: number;
+  stockValue: number;
+  sellingPrice?: number;
+  avgHpp: number;
+  marginUnit: number;
+  marginPct: number;
+  potentialRevenue: number;
+  potentialMargin: number;
+};
+
+type PricingAnalytics = {
+  pricingKpis: PricingKpi[];
+  pricingSummary: {
+    potentialRevenue: number;
+    potentialMargin: number;
+    withPrice: number;
+    withoutPrice: number;
+  };
+};
+
+function PricingView() {
+  const analytics = useQuery(api.warehouse.getAnalytics, { days: 1 });
+
+  if (analytics === undefined) {
+    return (
+      <div className="flex flex-col gap-3">
+        <Skeleton className="h-24 rounded-2xl" />
+        <Skeleton className="h-64 rounded-2xl" />
+      </div>
+    );
+  }
+
+  const a = analytics as unknown as PricingAnalytics;
+  const kpis = a.pricingKpis ?? [];
+  const s = a.pricingSummary;
+  const noPrice = kpis.filter((x) => !(x.sellingPrice ?? 0));
+  const negativeMargin = kpis.filter(
+    (x) => (x.sellingPrice ?? 0) > 0 && x.marginUnit < 0,
+  );
+  const maxMargin = Math.max(...kpis.map((x) => x.potentialMargin), 1);
+
+  return (
+    <div className="flex flex-col gap-5">
+      {/* Ringkasan potensi */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <MiniStat
+          icon={<Coins className="size-4.5" />}
+          label="Potensi omzet (stok × harga jual)"
+          value={formatRupiahShort(s?.potentialRevenue ?? 0)}
+        />
+        <MiniStat
+          icon={<TrendingUp className="size-4.5" />}
+          label="Potensi laba kotor"
+          value={formatRupiahShort(s?.potentialMargin ?? 0)}
+          tone="ok"
+        />
+        <MiniStat
+          icon={<Tag className="size-4.5" />}
+          label="Sudah isi harga jual"
+          value={`${s?.withPrice ?? 0} produk`}
+        />
+        <MiniStat
+          icon={<AlertTriangle className="size-4.5" />}
+          label="Belum isi / margin minus"
+          value={`${(s?.withoutPrice ?? 0) + negativeMargin.length} produk`}
+          tone={
+            (s?.withoutPrice ?? 0) + negativeMargin.length > 0 ? "warn" : "ok"
+          }
+        />
+      </div>
+
+      {/* Peringatan margin minus / belum isi harga */}
+      {(noPrice.length > 0 || negativeMargin.length > 0) && (
+        <Card className="rounded-2xl border-amber-500/30 bg-amber-500/5 card-soft">
+          <CardContent className="p-4">
+            <p className="text-sm font-semibold text-amber-700 dark:text-amber-400">
+              Perlu tindakan: {noPrice.length} produk belum berharga jual ·{" "}
+              {negativeMargin.length} produk jual di bawah HPP
+            </p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {[...negativeMargin, ...noPrice].slice(0, 8).map((x) => (
+                <Link key={x.productId} to={`/dashboard/stok/${x.productId}`}>
+                  <Badge
+                    variant="outline"
+                    className="border-amber-500/40 text-amber-700 dark:text-amber-400"
+                  >
+                    {x.name} (
+                    {x.sellingPrice
+                      ? `margin ${formatRupiahShort(x.marginUnit)}/unit`
+                      : "tanpa harga"}
+                    )
+                  </Badge>
+                </Link>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Tabel KPI per produk */}
+      <Card className="rounded-2xl border-border/70 card-soft">
+        <CardContent className="p-0">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-border/60 text-left text-xs text-muted-foreground">
+                  <th className="px-4 py-2.5 font-medium">Produk</th>
+                  <th className="px-3 py-2.5 text-right font-medium">HPP</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Harga jual</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Margin/unit</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Stok</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Potensi laba</th>
+                </tr>
+              </thead>
+              <tbody>
+                {kpis.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">
+                      Belum ada produk aktif.
+                    </td>
+                  </tr>
+                ) : (
+                  kpis.map((x) => {
+                    const hasPrice = (x.sellingPrice ?? 0) > 0;
+                    return (
+                      <tr
+                        key={x.productId}
+                        className="border-b border-border/40 last:border-0"
+                      >
+                        <td className="max-w-0 px-4 py-2.5">
+                          <Link
+                            to={`/dashboard/stok/${x.productId}`}
+                            className="block truncate font-medium hover:underline"
+                          >
+                            {x.name}
+                          </Link>
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            {x.code}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
+                          {x.avgHpp > 0 ? formatRupiah(Math.round(x.avgHpp)) : "—"}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
+                          {hasPrice ? formatRupiah(x.sellingPrice!) : (
+                            <span className="text-amber-600 dark:text-amber-400">
+                              belum diisi
+                            </span>
+                          )}
+                        </td>
+                        <td
+                          className={
+                            "whitespace-nowrap px-3 py-2.5 text-right tabular-nums " +
+                            (!hasPrice
+                              ? "text-muted-foreground"
+                              : x.marginUnit < 0
+                                ? "font-semibold text-destructive"
+                                : "font-semibold text-emerald-600 dark:text-emerald-400")
+                          }
+                        >
+                          {hasPrice
+                            ? `${formatRupiah(Math.round(x.marginUnit))} (${x.marginPct.toFixed(0)}%)`
+                            : "—"}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
+                          {x.stock} {x.unit}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          {hasPrice && x.potentialMargin > 0 ? (
+                            <div>
+                              <p className="text-right font-semibold tabular-nums">
+                                {formatRupiahShort(x.potentialMargin)}
+                              </p>
+                              <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
+                                <div
+                                  className="h-full rounded-full bg-emerald-500/70"
+                                  style={{
+                                    width: `${(x.potentialMargin / maxMargin) * 100}%`,
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          ) : (
+                            <p className="text-right text-muted-foreground">—</p>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </CardContent>
+      </Card>
+
+      <p className="text-center text-xs text-muted-foreground">
+        Potensi laba dihitung dari sisa stok saat ini × margin per unit.
+        Produk mati tidak termasuk.
+      </p>
     </div>
   );
 }

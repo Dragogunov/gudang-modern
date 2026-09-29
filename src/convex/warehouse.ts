@@ -17,7 +17,7 @@ export const listProducts = query({
   handler: async (ctx, { search }) => {
     const all = await ctx.db.query("products").collect();
     const visible = all
-      .filter((p) => !p.archived)
+      .filter((p) => !p.archived && !p.dead)
       .sort((a, b) => a.name.localeCompare(b.name));
 
     const q = (search ?? "").trim().toLowerCase();
@@ -95,7 +95,8 @@ export const getProductByCode = query({
       .query("products")
       .withIndex("code", (q) => q.eq("code", trimmed))
       .unique();
-    if (!product) return null;
+    // Produk mati dianggap tidak ada — tidak bisa discan keluar.
+    if (!product || product.dead) return null;
     const batches = (
       await ctx.db
         .query("stockBatches")
@@ -320,6 +321,158 @@ export const recordReturn = mutation({
   },
 });
 
+/**
+ * Ubah riwayat retur: jumlah, alasan, referensi & catatan.
+ * Stok menyesuaikan otomatis (retur dari pelanggan → batch asal; retur ke
+ * supplier → alokasi FIFO dikembalikan lalu ditarik ulang).
+ * Hanya atasan dengan PIN.
+ */
+export const updateReturn = mutation({
+  args: {
+    id: v.id("movements"),
+    quantity: v.optional(v.number()),
+    returnReason: v.optional(v.string()),
+    reference: v.optional(v.string()),
+    note: v.optional(v.string()),
+    pin: v.string(),
+  },
+  handler: async (
+    ctx,
+    { id, quantity, returnReason, reference, note, pin },
+  ) => {
+    await requireSupervisorWithPin(ctx, pin);
+
+    const m = await ctx.db.get(id);
+    if (!m) throw new Error("Transaksi retur tidak ditemukan.");
+    if (!m.isReturn) {
+      throw new Error("Ini bukan transaksi retur — gunakan edit riwayat biasa.");
+    }
+
+    if (quantity !== undefined && quantity <= 0) {
+      throw new Error("Jumlah harus lebih dari 0.");
+    }
+    const newQty = quantity ?? m.quantity;
+    const qtyChanged = newQty !== m.quantity;
+
+    if (m.type === "in") {
+      // Retur dari pelanggan: batch target dikurangi/isikan ulang.
+      const batch =
+        (m.batchId ? await ctx.db.get(m.batchId) : undefined) ??
+        (await ctx.db
+          .query("stockBatches")
+          .withIndex("by_product", (q) => q.eq("productId", m.productId))
+          .collect()
+          .then((rows) =>
+            rows.find(
+              (b) =>
+                b.receivedAt === m.movedAt && b.initialQuantity === m.quantity,
+            ),
+          ));
+      if (batch) {
+        const qtyDiff = newQty - m.quantity;
+        if (batch.quantity + qtyDiff < 0) {
+          throw new Error(
+            "Batch sudah terpakai (FIFO) — pengurangan ini akan membuat stok negatif.",
+          );
+        }
+        await ctx.db.patch(batch._id, {
+          quantity: batch.quantity + qtyDiff,
+          initialQuantity: batch.initialQuantity + qtyDiff,
+        });
+      }
+    } else {
+      // Retur ke supplier: kembalikan alokasi lama lalu tarik ulang FIFO.
+      if (m.allocations) {
+        for (const a of m.allocations) {
+          const batch = await ctx.db.get(a.batchId);
+          if (!batch) continue;
+          await ctx.db.patch(batch._id, {
+            quantity: batch.quantity + a.quantity,
+          });
+        }
+      }
+      const allocations = await allocateFifo(ctx, m.productId, newQty);
+      let totalHpp = 0;
+      for (const a of allocations) {
+        const batch = await ctx.db.get(a.batchId);
+        if (!batch) continue;
+        totalHpp += a.quantity * (batch.unitCost ?? 0);
+        await ctx.db.patch(batch._id, {
+          quantity: batch.quantity - a.quantity,
+        });
+      }
+      await ctx.db.patch(id, { allocations, totalHpp });
+    }
+
+    await ctx.db.patch(id, {
+      ...(qtyChanged ? { quantity: newQty } : {}),
+      ...(returnReason !== undefined
+        ? { returnReason: returnReason.trim() || undefined }
+        : {}),
+      ...(reference !== undefined
+        ? { reference: reference.trim() || undefined }
+        : {}),
+      ...(note !== undefined ? { note: note.trim() || undefined } : {}),
+    });
+
+    return { ok: true as const };
+  },
+});
+
+/**
+ * Hapus riwayat retur dan kembalikan efeknya ke stok:
+ *  - retur dari pelanggan (in) → batch target dikurangi kembali;
+ *  - retur ke supplier (out) → stok dikembalikan ke batch FIFO asal.
+ * Hanya atasan dengan PIN.
+ */
+export const deleteReturn = mutation({
+  args: { id: v.id("movements"), pin: v.string() },
+  handler: async (ctx, { id, pin }) => {
+    await requireSupervisorWithPin(ctx, pin);
+
+    const m = await ctx.db.get(id);
+    if (!m) throw new Error("Transaksi retur tidak ditemukan.");
+    if (!m.isReturn) {
+      throw new Error("Ini bukan transaksi retur — gunakan hapus riwayat biasa.");
+    }
+
+    if (m.type === "in") {
+      const batch =
+        (m.batchId ? await ctx.db.get(m.batchId) : undefined) ??
+        (await ctx.db
+          .query("stockBatches")
+          .withIndex("by_product", (q) => q.eq("productId", m.productId))
+          .collect()
+          .then((rows) =>
+            rows.find(
+              (b) =>
+                b.receivedAt === m.movedAt &&
+                b.initialQuantity === m.quantity,
+            ),
+          ));
+      if (batch) {
+        const remaining = batch.quantity - m.quantity;
+        if (remaining > 0) {
+          await ctx.db.patch(batch._id, { quantity: remaining });
+        } else {
+          await ctx.db.delete(batch._id);
+        }
+      }
+    } else if (m.allocations) {
+      for (const a of m.allocations) {
+        const batch = await ctx.db.get(a.batchId);
+        if (!batch) continue;
+        await ctx.db.patch(batch._id, {
+          quantity: batch.quantity + a.quantity,
+        });
+      }
+    }
+
+    await ctx.db.delete(id);
+    return { ok: true as const };
+  },
+});
+
 /** Rekap hari ini (WIB): total barang masuk & keluar. */
 export const todayRange = query({
   args: {},
@@ -407,7 +560,7 @@ export const getAnalytics = query({
     const products = await ctx.db.query("products").collect();
     const batches = await ctx.db.query("stockBatches").collect();
 
-    const active = products.filter((p) => !p.archived);
+    const active = products.filter((p) => !p.archived && !p.dead);
 
     /* ---------- 1. Kesehatan Stok ---------- */
     const stockHealth = active.map((p) => {
@@ -452,6 +605,41 @@ export const getAnalytics = query({
         daysLeft: daysLeft === null ? null : Math.max(0, Math.round(daysLeft)),
       }; 
     });
+    /* ---------- 1b. KPI Harga Jual per produk ---------- */
+    const pricingKpis = stockHealth
+      .map((x) => {
+        const price = x.sellingPrice ?? 0;
+        const avgHpp = x.stock > 0 ? x.stockValue / x.stock : 0;
+        const marginUnit = price > 0 ? price - avgHpp : 0;
+        const marginPct =
+          price > 0 && marginUnit !== 0 ? (marginUnit / price) * 100 : 0;
+        return {
+          productId: x.productId,
+          name: x.name,
+          code: x.code,
+          unit: x.unit,
+          stock: x.stock,
+          stockValue: x.stockValue,
+          sellingPrice: x.sellingPrice,
+          avgHpp,
+          marginUnit,
+          marginPct,
+          potentialRevenue: price * x.stock,
+          potentialMargin: marginUnit * x.stock,
+        };
+      })
+      .sort((a, b) => b.potentialMargin - a.potentialMargin);
+    const pricingSummary = pricingKpis.reduce(
+      (acc, x) => {
+        acc.potentialRevenue += x.potentialRevenue;
+        acc.potentialMargin += x.potentialMargin;
+        if ((x.sellingPrice ?? 0) > 0) acc.withPrice += 1;
+        else acc.withoutPrice += 1;
+        return acc;
+      },
+      { potentialRevenue: 0, potentialMargin: 0, withPrice: 0, withoutPrice: 0 },
+    );
+
     const totalValue = stockHealth.reduce((s, x) => s + x.stockValue, 0);
     const lowStock = stockHealth.filter((x) => x.stock > 0 && x.stock < 5);
     const outOfStock = stockHealth.filter((x) => x.stock === 0);
@@ -642,6 +830,8 @@ export const getAnalytics = query({
       periodMode: useMonths ? ("month" as const) : ("days" as const),
       stockHealth,
       totalValue,
+      pricingKpis,
+      pricingSummary,
       lowStock,
       outOfStock,
       outQty,
@@ -1105,6 +1295,119 @@ export const upsertProduct = mutation({
       sellingPrice: sellingPrice ?? undefined,
     });
     return { id: newId };
+  },
+});
+
+/**
+ * Tandai produk sebagai "mati" (tidak dilanjutkan). Stok & nilai persediaan
+ * produk ini dikecualikan dari seluruh dashboard, KPI, dan pemindaian —
+ * tapi data tidak hilang dan bisa diaktifkan kembali kapan saja.
+ * Hanya atasan yang boleh.
+ */
+export const markProductDead = mutation({
+  args: { id: v.id("products"), note: v.optional(v.string()) },
+  handler: async (ctx, { id, note }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const user = await ctx.db.get(userId);
+    if (user?.warehouseRole !== "supervisor") {
+      throw new Error("Hanya atasan yang dapat menandai produk mati.");
+    }
+    const product = await ctx.db.get(id);
+    if (!product) throw new Error("Produk tidak ditemukan.");
+    await ctx.db.patch(id, {
+      dead: true,
+      deadAt: Date.now(),
+      deadNote: note?.trim() || undefined,
+    });
+  },
+});
+
+/** Aktifkan kembali produk yang ditandai mati. Hanya atasan. */
+export const reviveProduct = mutation({
+  args: { id: v.id("products") },
+  handler: async (ctx, { id }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const user = await ctx.db.get(userId);
+    if (user?.warehouseRole !== "supervisor") {
+      throw new Error("Hanya atasan yang dapat mengaktifkan kembali produk.");
+    }
+    await ctx.db.patch(id, { dead: false, deadAt: undefined, deadNote: undefined });
+  },
+});
+
+/**
+ * Hapus permanen produk beserta seluruh batch & riwayatnya.
+ * Stok produk ini langsung hilang dari nilai persediaan.
+ * Hanya atasan — tindakan ini tidak bisa dibatalkan.
+ */
+export const deleteProduct = mutation({
+  args: { id: v.id("products") },
+  handler: async (ctx, { id }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const user = await ctx.db.get(userId);
+    if (user?.warehouseRole !== "supervisor") {
+      throw new Error("Hanya atasan yang dapat menghapus produk.");
+    }
+    const product = await ctx.db.get(id);
+    if (!product) throw new Error("Produk tidak ditemukan.");
+
+    // Hapus semua batch produk ini.
+    const batches = await ctx.db
+      .query("stockBatches")
+      .withIndex("by_product", (q) => q.eq("productId", id))
+      .collect();
+    for (const b of batches) {
+      await ctx.db.delete(b._id);
+    }
+
+    // Hapus semua riwayat transaksi produk ini.
+    const movements = await ctx.db
+      .query("movements")
+      .withIndex("by_product", (q) => q.eq("productId", id))
+      .collect();
+    for (const m of movements) {
+      await ctx.db.delete(m._id);
+    }
+
+    await ctx.db.delete(id);
+    return { ok: true as const };
+  },
+});
+
+/** Daftar produk yang ditandai mati (untuk halaman katalog). */
+export const listDeadProducts = query({
+  args: {},
+  handler: async (ctx) => {
+    const all = await ctx.db.query("products").collect();
+    const dead = all.filter((p) => p.dead);
+    return await Promise.all(
+      dead.map(async (p) => {
+        const batches = await ctx.db
+          .query("stockBatches")
+          .withIndex("by_product", (q) => q.eq("productId", p._id))
+          .collect();
+        const stock = batches.reduce((s, b) => s + b.quantity, 0);
+        const stockValue = batches.reduce(
+          (s, b) => s + b.quantity * (b.unitCost ?? 0),
+          0,
+        );
+        return {
+          _id: p._id,
+          code: p.code,
+          name: p.name,
+          color: p.color,
+          size: p.size,
+          unit: p.unit,
+          stock,
+          stockValue,
+          deadAt: p.deadAt,
+          deadNote: p.deadNote,
+        };
+      }),
+    );
   },
 });
 

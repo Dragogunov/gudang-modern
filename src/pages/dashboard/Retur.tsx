@@ -20,11 +20,13 @@ import {
   formatRupiahShort,
   productLabel,
 } from "@/lib/warehouse";
+import { useAuth } from "@/hooks/use-auth";
 import { useMutation, useQuery } from "convex/react";
 import {
   ArrowDownLeft,
   ArrowUpRight,
   BarChart3,
+  CircleOff,
   Coins,
   Loader2,
   Lock,
@@ -62,6 +64,7 @@ type ReturnRow = {
   reference?: string;
   note?: string;
   createdByName?: string;
+  toDefect?: boolean;
 };
 
 const REASONS = [
@@ -104,7 +107,9 @@ export default function Retur() {
   const [qty, setQty] = useState("1");
   const [reason, setReason] = useState(REASONS[0]);
   const [reference, setReference] = useState("");
+  const [toDefect, setToDefect] = useState(false);
   const [saving, setSaving] = useState(false);
+  const divertReturnToDefect = useMutation(api.warehouse.divertReturnToDefect);
 
   const { user } = useAuth();
   const isSupervisor = user?.warehouseRole === "supervisor";
@@ -151,15 +156,19 @@ export default function Retur() {
         direction,
         reason,
         reference: reference || undefined,
+        toDefect: direction === "customer" && toDefect ? true : undefined,
       });
       toast.success(
         direction === "customer"
-          ? `Retur pelanggan tercatat: ${n} ${selected.unit} masuk kembali ke stok.`
+          ? toDefect
+            ? `Retur tercatat: ${n} ${selected.unit} langsung masuk ke STOK DEFECT.`
+            : `Retur pelanggan tercatat: ${n} ${selected.unit} masuk kembali ke stok.`
           : `Retur ke supplier tercatat: ${n} ${selected.unit} dikeluarkan dari stok.`,
       );
       setSelected(null);
       setQty("1");
       setReference("");
+      setToDefect(false);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Gagal mencatat retur.");
     } finally {
@@ -364,6 +373,29 @@ export default function Retur() {
                   />
                 </div>
               </div>
+              {direction === "customer" && (
+                <button
+                  type="button"
+                  onClick={() => setToDefect((v) => !v)}
+                  className={
+                    "mt-3 flex w-full items-start gap-3 rounded-xl border p-3 text-left transition-colors " +
+                    (toDefect
+                      ? "border-amber-500 bg-amber-500/10"
+                      : "border-border hover:bg-muted/40")
+                  }
+                >
+                  <CircleOff className="mt-0.5 size-5 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span>
+                    <span className="block text-sm font-semibold">
+                      Barang ternyata defect? Masukkan ke stok defect
+                    </span>
+                    <span className="mt-0.5 block text-xs text-muted-foreground">
+                      Stok normal tidak berubah — barang langsung masuk ke
+                      gudang defect dengan HPP terpisah.
+                    </span>
+                  </span>
+                </button>
+              )}
               <Button
                 className="mt-4 gap-2"
                 onClick={handleSubmit}
@@ -433,9 +465,40 @@ export default function Retur() {
                         {m.quantity} {m.unit}
                       </p>
                       <p className="text-[11px] text-muted-foreground">
-                        {m.type === "in" ? "dari pelanggan" : "ke supplier"}
+                        {m.type === "in"
+                          ? m.toDefect
+                            ? "→ stok defect"
+                            : "dari pelanggan"
+                          : "ke supplier"}
                       </p>
                     </div>
+                    {isSupervisor && m.type === "in" && !m.toDefect && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 shrink-0 gap-1.5 px-2 text-xs text-amber-700 hover:text-amber-700 dark:text-amber-400"
+                        aria-label="Alihkan ke stok defect"
+                        onClick={async () => {
+                          try {
+                            await divertReturnToDefect({
+                              movementId: m._id as never,
+                            });
+                            toast.success(
+                              `Retur dialihkan ke stok defect (${m.quantity} ${m.unit}).`,
+                            );
+                          } catch (err) {
+                            toast.error(
+                              err instanceof Error
+                                ? err.message
+                                : "Gagal mengalihkan retur.",
+                            );
+                          }
+                        }}
+                      >
+                        <CircleOff className="size-3.5" />
+                        Alih ke Defect
+                      </Button>
+                    )}
                     {isSupervisor && (
                       <div className="flex shrink-0 items-center gap-0.5">
                         <Button

@@ -14,13 +14,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import {
+  CircleOff,
   ClipboardCheck,
-  ClipboardList,
   FileBarChart2,
   LayoutDashboard,
   LogOut,
   Package,
-  RotateCcw,
   ScanLine,
   Settings,
   UserCog,
@@ -34,7 +33,8 @@ const nav = [
   { to: "/dashboard", label: "Beranda", icon: LayoutDashboard, end: true },
   { to: "/dashboard/scan", label: "Scan", icon: ScanLine },
   { to: "/dashboard/stok", label: "Stok", icon: Package },
-  { to: "/dashboard/opname", label: "Opname", icon: ClipboardCheck },
+  { to: "/dashboard/defect", label: "Defect", icon: CircleOff },
+  { to: "/dashboard/retur", label: "Retur", icon: RotateCcw },
   { to: "/dashboard/laporan", label: "Laporan", icon: FileBarChart2 },
 ];
 
@@ -167,7 +167,7 @@ export default function AppShell() {
 
       {/* Bottom nav (mobile) */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-border/70 bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md sm:hidden">
-        <div className="mx-auto grid max-w-lg grid-cols-6">
+        <div className="mx-auto grid max-w-lg grid-cols-7">
           {nav.map((item) => (
             <NavLink
               key={item.to}

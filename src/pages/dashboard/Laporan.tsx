@@ -17,6 +17,7 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Boxes,
+  CircleOff,
   Coins,
   Crown,
   Download,
@@ -63,7 +64,9 @@ export default function Laporan() {
   const { user, isLoading } = useAuth();
   const isSupervisor = user?.warehouseRole === "supervisor";
   const [rangeKey, setRangeKey] = useState<string>("7");
-  const [tab, setTab] = useState<"laporan" | "analitik" | "harga">("laporan");
+  const [tab, setTab] = useState<
+    "laporan" | "analitik" | "harga" | "defect"
+  >("laporan");
 
   const range = useMemo(() => {
     const r = RANGES.find((x) => x.key === rangeKey) ?? RANGES[1];
@@ -209,7 +212,9 @@ export default function Laporan() {
         </div>
         <Tabs
           value={tab}
-          onValueChange={(v) => setTab(v as "laporan" | "analitik" | "harga")}
+          onValueChange={(v) =>
+            setTab(v as "laporan" | "analitik" | "harga" | "defect")
+          }
         >
           <TabsList className="h-10">
             <TabsTrigger value="laporan" className="gap-1.5">
@@ -223,6 +228,10 @@ export default function Laporan() {
             <TabsTrigger value="harga" className="gap-1.5">
               <Coins className="size-4" />
               Harga Jual
+            </TabsTrigger>
+            <TabsTrigger value="defect" className="gap-1.5">
+              <CircleOff className="size-4" />
+              Defect
             </TabsTrigger>
           </TabsList>
         </Tabs>
@@ -248,6 +257,8 @@ export default function Laporan() {
 
       {tab === "harga" ? (
         <PricingView />
+      ) : tab === "defect" ? (
+        <DefectView rangeKey={rangeKey} onRangeChange={setRangeKey} />
       ) : tab === "laporan" ? (
         /* ------------------- TAB LAPORAN ------------------- */
         movements === undefined || products === undefined ? (

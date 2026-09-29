@@ -904,29 +904,6 @@ export const getAnalytics = query({
           m.type === "in" && m.movedAt >= prevStart && m.movedAt < periodStart,
       )
       .reduce((s, m) => s + m.quantity, 0);
-
-    // Tren defect harian (untuk grafik kecil).
-    const defectDaily: Array<{ day: string; inQty: number; outQty: number }> =
-      [];
-    for (const s of dayStarts) {
-      const e = s + 86_400_000;
-      const dRows = allDefectMovements.filter(
-        (m) => m.movedAt >= s && m.movedAt < e,
-      );
-      defectDaily.push({
-        day: new Intl.DateTimeFormat("id-ID", {
-          timeZone: "Asia/Jakarta",
-          day: "numeric",
-          month: "short",
-        }).format(s),
-        inQty: dRows
-          .filter((m) => m.type === "in")
-          .reduce((acc, m) => acc + m.quantity, 0),
-        outQty: dRows
-          .filter((m) => m.type === "out")
-          .reduce((acc, m) => acc + m.quantity, 0),
-      });
-    }
     const platformMap = new Map<string, { qty: number; txns: number }>();
     const expeditionMap = new Map<string, { qty: number; txns: number }>();
     for (const m of period) {
@@ -1005,6 +982,29 @@ export const getAnalytics = query({
         outQty: dayRows.reduce((acc, m) => acc + m.quantity, 0),
         txns: dayRows.length,
         returnQty: dayReturnQty,
+      });
+    }
+
+    // Tren defect harian (untuk grafik di tab Defect).
+    const defectDaily: Array<{ day: string; inQty: number; outQty: number }> =
+      [];
+    for (const s of dayStarts) {
+      const e = s + 86_400_000;
+      const dRows = allDefectMovements.filter(
+        (m) => m.movedAt >= s && m.movedAt < e,
+      );
+      defectDaily.push({
+        day: new Intl.DateTimeFormat("id-ID", {
+          timeZone: "Asia/Jakarta",
+          day: "numeric",
+          month: "short",
+        }).format(s),
+        inQty: dRows
+          .filter((m) => m.type === "in")
+          .reduce((acc, m) => acc + m.quantity, 0),
+        outQty: dRows
+          .filter((m) => m.type === "out")
+          .reduce((acc, m) => acc + m.quantity, 0),
       });
     }
 

@@ -41,9 +41,12 @@ const schema = defineSchema(
       isAnonymous: v.optional(v.boolean()), // is the user anonymous. do not remove
 
       role: v.optional(roleValidator), // role of the user. do not remove
-      warehouseRole: v.optional(warehouseRoleValidator), // pegawai / atasan
+      warehouseRole: v.optional(warehouseRoleValidator), // pegawai / atasan (default staff saat daftar)
       pinHash: v.optional(v.string()), // hash password/PIN konfirmasi aksi sensitif
       pinSalt: v.optional(v.string()),
+      // Diblokir oleh atasan: tidak bisa login & sesi aktif ditendang keluar.
+      blocked: v.optional(v.boolean()),
+      blockedAt: v.optional(v.number()),
     }).index("email", ["email"]), // index for the email. do not remove or modify
 
     // Katalog produk. Kode ini adalah isi barcode/QR dari dashboard cetak resi.
@@ -62,6 +65,8 @@ const schema = defineSchema(
       dead: v.optional(v.boolean()),
       deadAt: v.optional(v.number()),
       deadNote: v.optional(v.string()),
+      // Foto produk (URL dari Convex file storage) — tampil di katalog & detail.
+      imageUrl: v.optional(v.string()),
     })
       .index("code", ["code"])
       .index("name", ["name"]),

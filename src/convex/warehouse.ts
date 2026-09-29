@@ -9,6 +9,20 @@ import {
 import type { Id } from "./_generated/dataModel";
 import { warehouseRoleValidator } from "./schema";
 
+/**
+ * Ambil userId pemanggil dan pastikan akunnya tidak diblokir.
+ * Pegawai yang diblokir tidak boleh melakukan transaksi apa pun.
+ */
+async function requireActiveUser(ctx: QueryCtx | MutationCtx): Promise<Id<"users">> {
+  const userId = await getAuthUserId(ctx);
+  if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+  const user = await ctx.db.get(userId);
+  if (user?.blocked) {
+    throw new Error("Akun Anda diblokir. Hubungi atasan.");
+  }
+  return userId;
+}
+
 /* ----------------------------- Queries ----------------------------- */
 
 /** Daftar produk + ringkasan stok (FIFO-aware). */
@@ -230,8 +244,7 @@ export const recordReturn = mutation({
     ctx,
     { productId, quantity, direction, reason, reference, toDefect },
   ) => {
-    const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const userId = await requireActiveUser(ctx);
     if (!Number.isFinite(quantity) || quantity <= 0) {
       throw new Error("Jumlah harus lebih dari 0.");
     }
@@ -1074,8 +1087,7 @@ export const stockIn = mutation({
     note: v.optional(v.string()),
   },
   handler: async (ctx, { productId, quantity, unitCost, receivedAt, supplierId, note }) => {
-    const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const userId = await requireActiveUser(ctx);
     if (!Number.isFinite(quantity) || quantity <= 0) {
       throw new Error("Jumlah harus lebih dari 0.");
     }
@@ -1132,8 +1144,7 @@ export const stockOut = mutation({
     ctx,
     { productId, quantity, movedAt, reference, note, source, platform, expedition },
   ) => {
-    const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const userId = await requireActiveUser(ctx);
     if (!Number.isFinite(quantity) || quantity <= 0) {
       throw new Error("Jumlah harus lebih dari 0.");
     }
@@ -1203,9 +1214,11 @@ async function hashPin(pin: string, salt: string): Promise<string> {
  * Dipakai untuk aksi sensitif: edit & hapus riwayat stok.
  */
 async function requireSupervisorWithPin(ctx: MutationCtx, pin: string) {
-  const userId = await getAuthUserId(ctx);
-  if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+  const userId = await requireActiveUser(ctx);
   const user = await ctx.db.get(userId);
+  if (user?.blocked) {
+    throw new Error("Akun Anda diblokir. Hubungi atasan.");
+  }
   if (user?.warehouseRole !== "supervisor") {
     throw new Error(
       "Hanya atasan (supervisor) yang dapat mengubah riwayat stok.",
@@ -1452,8 +1465,7 @@ export const upsertProduct = mutation({
     sellingPrice: v.optional(v.number()),
   },
   handler: async (ctx, { id, code, name, color, size, unit, defaultCost, sellingPrice }) => {
-    const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const userId = await requireActiveUser(ctx);
 
     const trimmedCode = code.trim();
     if (!trimmedCode) throw new Error("Kode produk wajib diisi.");
@@ -1508,8 +1520,7 @@ export const upsertProduct = mutation({
 export const markProductDead = mutation({
   args: { id: v.id("products"), note: v.optional(v.string()) },
   handler: async (ctx, { id, note }) => {
-    const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const userId = await requireActiveUser(ctx);
     const user = await ctx.db.get(userId);
     if (user?.warehouseRole !== "supervisor") {
       throw new Error("Hanya atasan yang dapat menandai produk mati.");
@@ -1528,8 +1539,7 @@ export const markProductDead = mutation({
 export const reviveProduct = mutation({
   args: { id: v.id("products") },
   handler: async (ctx, { id }) => {
-    const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const userId = await requireActiveUser(ctx);
     const user = await ctx.db.get(userId);
     if (user?.warehouseRole !== "supervisor") {
       throw new Error("Hanya atasan yang dapat mengaktifkan kembali produk.");
@@ -1598,8 +1608,7 @@ export const defectStockIn = mutation({
     ctx,
     { productId, quantity, unitCost, receivedAt, origin, reference, note },
   ) => {
-    const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const userId = await requireActiveUser(ctx);
     if (!Number.isFinite(quantity) || quantity <= 0) {
       throw new Error("Jumlah harus lebih dari 0.");
     }
@@ -1654,8 +1663,7 @@ export const defectStockOut = mutation({
     ctx,
     { productId, quantity, sellingPrice, reference, note },
   ) => {
-    const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const userId = await requireActiveUser(ctx);
     if (!Number.isFinite(quantity) || quantity <= 0) {
       throw new Error("Jumlah harus lebih dari 0.");
     }
@@ -1796,8 +1804,7 @@ export const setDefectPrice = mutation({
     defectSellingPrice: v.optional(v.number()),
   },
   handler: async (ctx, { productId, defectSellingPrice }) => {
-    const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const userId = await requireActiveUser(ctx);
     if (
       defectSellingPrice !== undefined &&
       (!Number.isFinite(defectSellingPrice) || defectSellingPrice < 0)
@@ -1821,8 +1828,7 @@ export const divertReturnToDefect = mutation({
     note: v.optional(v.string()),
   },
   handler: async (ctx, { movementId, note }) => {
-    const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const userId = await requireActiveUser(ctx);
     const user = await ctx.db.get(userId);
     if (user?.warehouseRole !== "supervisor") {
       throw new Error(
@@ -1962,8 +1968,7 @@ export const deleteDefectMovement = mutation({
 export const deleteProduct = mutation({
   args: { id: v.id("products") },
   handler: async (ctx, { id }) => {
-    const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const userId = await requireActiveUser(ctx);
     const user = await ctx.db.get(userId);
     if (user?.warehouseRole !== "supervisor") {
       throw new Error("Hanya atasan yang dapat menghapus produk.");
@@ -2048,8 +2053,7 @@ export const listDeadProducts = query({
 export const archiveProduct = mutation({
   args: { id: v.id("products") },
   handler: async (ctx, { id }) => {
-    const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const userId = await requireActiveUser(ctx);
     await ctx.db.patch(id, { archived: true });
   },
 });
@@ -2058,8 +2062,7 @@ export const archiveProduct = mutation({
 export const restoreProduct = mutation({
   args: { id: v.id("products") },
   handler: async (ctx, { id }) => {
-    const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const userId = await requireActiveUser(ctx);
     await ctx.db.patch(id, { archived: false });
   },
 });
@@ -2073,26 +2076,39 @@ export const listTeam = query({
       _id: u._id,
       name: u.name,
       email: u.email,
+      image: u.image,
       isAnonymous: u.isAnonymous ?? false,
       warehouseRole: u.warehouseRole ?? ("staff" as const),
+      blocked: u.blocked ?? false,
+      createdAt: u._creationTime,
     }));
   },
 });
 
-/** Ubah peran anggota tim (hanya atasan). */
-export const setUserRole = mutation({
+/**
+ * Simpan foto produk dari file yang sudah diupload ke Convex storage.
+ * (Dahulu ada setUserRole di sini — sekarang peran HANYA bisa diubah
+ * atasan via api.settings.setUserRoleWithPin, supaya pegawai tidak bisa
+ * mempromosikan dirinya sendiri.)
+ */
+export const setProductImage = mutation({
   args: {
-    userId: v.id("users"),
-    warehouseRole: warehouseRoleValidator,
+    id: v.id("products"),
+    storageId: v.optional(v.id("_storage")), // kosongkan = hapus foto
   },
-  handler: async (ctx, { userId, warehouseRole }) => {
-    const currentId = await getAuthUserId(ctx);
-    if (currentId === null) throw new Error("Harus masuk terlebih dahulu.");
-    const current = await ctx.db.get(currentId);
-    if (current?.warehouseRole !== "supervisor") {
-      throw new Error("Hanya atasan yang dapat mengubah peran anggota tim.");
+  handler: async (ctx, { id, storageId }) => {
+    const userId = await requireActiveUser(ctx);
+    if (!userId) throw new Error("Harus masuk terlebih dahulu.");
+    const product = await ctx.db.get(id);
+    if (!product) throw new Error("Produk tidak ditemukan.");
+    if (!storageId) {
+      await ctx.db.patch(id, { imageUrl: undefined });
+      return { imageUrl: undefined };
     }
-    await ctx.db.patch(userId, { warehouseRole });
+    const url = await ctx.storage.getUrl(storageId);
+    if (!url) throw new Error("File foto tidak ditemukan di storage.");
+    await ctx.db.patch(id, { imageUrl: url });
+    return { imageUrl: url };
   },
 });
 
@@ -2100,8 +2116,7 @@ export const setUserRole = mutation({
 export const seedDemoData = mutation({
   args: {},
   handler: async (ctx) => {
-    const userId = await getAuthUserId(ctx);
-    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const userId = await requireActiveUser(ctx);
     const existing = await ctx.db.query("products").first();
     if (existing) return { seeded: false };
 

@@ -12,7 +12,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/hooks/use-auth";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { Logo } from "@/components/Logo";
-import { ArrowRight, Loader2, Mail, UserRound } from "lucide-react";
+import { ArrowRight, Loader2, Mail } from "lucide-react";
 import { Suspense, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
@@ -81,23 +81,6 @@ function Auth({ redirectAfterAuth }: AuthProps = {}) {
             : "Gagal masuk. Periksa email & kata sandi Anda.",
         );
       }
-      setIsLoading(false);
-    }
-  };
-
-  const handleGuestLogin = async () => {
-    setIsLoading(true);
-    setError(null);
-    try {
-      await signIn("anonymous");
-      navigate(redirect);
-    } catch (error) {
-      console.error("Guest login error:", error);
-      setError(
-        `Gagal masuk sebagai tamu: ${
-          error instanceof Error ? error.message : "kesalahan tidak diketahui"
-        }`,
-      );
       setIsLoading(false);
     }
   };
@@ -215,24 +198,15 @@ function Auth({ redirectAfterAuth }: AuthProps = {}) {
                 </Button>
               </form>
 
-              <div className="my-4 flex items-center gap-3">
-                <span className="h-px flex-1 bg-border" />
-                <span className="text-xs uppercase text-muted-foreground">
-                  atau
-                </span>
-                <span className="h-px flex-1 bg-border" />
-              </div>
-
-              <Button
-                type="button"
-                variant="outline"
-                className="h-11 w-full gap-2"
-                onClick={handleGuestLogin}
-                disabled={isLoading}
-              >
-                <UserRound className="size-4" />
-                Masuk sebagai Tamu
-              </Button>
+              {/* Login tamu dihapus — semua akun wajib email & kata sandi.
+                  Akun baru otomatis berperan sebagai pegawai (staff). */}
+              {mode === "signUp" && (
+                <p className="mt-4 text-center text-xs text-muted-foreground">
+                  Akun baru otomatis berperan sebagai{" "}
+                  <span className="font-semibold text-foreground">pegawai</span>
+                  . Akses atasan diberikan oleh atasan melalui Pengaturan → Tim.
+                </p>
+              )}
             </CardContent>
           </Card>
 

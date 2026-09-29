@@ -12,10 +12,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { cn } from "@/lib/utils";
 import {
   CircleOff,
-  ClipboardCheck,
   FileBarChart2,
   LayoutDashboard,
   LogOut,
@@ -25,8 +23,7 @@ import {
   Settings,
   UserCog,
 } from "lucide-react";
-import { useState } from "react";
-import { useMutation } from "convex/react";
+import { useEffect } from "react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router";
 import { toast } from "sonner";
 
@@ -42,32 +39,21 @@ const nav = [
 export default function AppShell() {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
-  const setWarehouseRole = useMutation(api.users.setWarehouseRole);
-  const [savingRole, setSavingRole] = useState(false);
 
   const warehouseRole = user?.warehouseRole ?? "staff";
   const roleLabel = warehouseRole === "supervisor" ? "Atasan" : "Pegawai";
 
+  // Jika akun diblokir atasan, tendang keluar otomatis.
+  useEffect(() => {
+    if (user?.blocked) {
+      toast.error("Akun Anda diblokir. Hubungi atasan.");
+      void signOut().finally(() => navigate("/"));
+    }
+  }, [user?.blocked, signOut, navigate]);
+
   const handleSignOut = async () => {
     await signOut();
     navigate("/");
-  };
-
-  const handleRoleChange = async (role: "staff" | "supervisor") => {
-    if (role === warehouseRole) return;
-    setSavingRole(true);
-    try {
-      await setWarehouseRole({ warehouseRole: role });
-      toast.success(
-        role === "supervisor"
-          ? "Mode atasan aktif — laporan terbuka."
-          : "Mode pegawai aktif.",
-      );
-    } catch {
-      toast.error("Gagal mengubah peran. Coba lagi.");
-    } finally {
-      setSavingRole(false);
-    }
   };
 
   return (
@@ -114,7 +100,6 @@ export default function AppShell() {
                   variant="ghost"
                   size="sm"
                   className="gap-2 px-2.5 text-sm font-medium"
-                  disabled={savingRole}
                 >
                   <Badge
                     variant="secondary"
@@ -130,26 +115,14 @@ export default function AppShell() {
                   {user?.name || user?.email || "Pengguna"}
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
+                {/* Peran hanya bisa diubah atasan lewat Pengaturan → Tim
+                    (dengan PIN) — tidak ada lagi ganti peran mandiri. */}
                 <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-                  Pratinjau peran
+                  Peran Anda: {roleLabel}
+                  <span className="mt-0.5 block text-[11px]">
+                    Perubahan peran oleh atasan (Pengaturan → Tim).
+                  </span>
                 </DropdownMenuLabel>
-                <DropdownMenuItem
-                  onClick={() => handleRoleChange("staff")}
-                  className={cn(
-                    warehouseRole === "staff" && "bg-accent text-accent-foreground",
-                  )}
-                >
-                  Pegawai Gudang
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => handleRoleChange("supervisor")}
-                  className={cn(
-                    warehouseRole === "supervisor" &&
-                      "bg-accent text-accent-foreground",
-                  )}
-                >
-                  Atasan (Laporan & Admin)
-                </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={handleSignOut} variant="destructive">
                   <LogOut className="size-4" />
@@ -168,17 +141,16 @@ export default function AppShell() {
 
       {/* Bottom nav (mobile) */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-border/70 bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md sm:hidden">
-        <div className="mx-auto grid max-w-lg grid-cols-7">
+        <div className="mx-auto grid max-w-lg grid-cols-6">
           {nav.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
               end={item.end}
               className={({ isActive }) =>
-                cn(
-                  "flex flex-col items-center gap-1 py-2.5 text-[11px] font-medium transition-colors",
-                  isActive ? "text-primary" : "text-muted-foreground",
-                )
+                `flex flex-col items-center gap-1 py-2.5 text-[11px] font-medium transition-colors ${
+                  isActive ? "text-primary" : "text-muted-foreground"
+                }`
               }
             >
               {({ isActive }) => (
@@ -201,12 +173,11 @@ export default function AppShell() {
               to={item.to}
               end={item.end}
               className={({ isActive }) =>
-                cn(
-                  "flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition-colors",
+                `flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition-colors ${
                   isActive
                     ? "bg-primary text-primary-foreground shadow-sm"
-                    : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
-                )
+                    : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                }`
               }
             >
               <item.icon className="size-4" />

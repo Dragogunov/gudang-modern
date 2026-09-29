@@ -20,6 +20,22 @@ export const updateProfile = mutation({
   },
 });
 
+/* ------------------------- Upload foto (storage) ------------------------- */
+
+/**
+ * Buat URL upload sementara untuk foto (profil / produk).
+ * Alur: client POST file ke URL ini → dapat storageId → panggil
+ * mutation penyimpan (setProfileImage / setProductImage).
+ */
+export const generateUploadUrl = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    return await ctx.storage.generateUploadUrl();
+  },
+});
+
 /* ------------------------- PIN / Password ------------------------- */
 
 /** Cek apakah akun ini sudah punya PIN. */
@@ -98,7 +114,11 @@ async function hashPin(pin: string, salt: string): Promise<string> {
 
 /* ------------------------------ Tim ------------------------------ */
 
-/** Ubah peran anggota tim — wajib konfirmasi PIN atasan. */
+/**
+ * Ubah peran anggota tim — wajib konfirmasi PIN atasan.
+ * Ini SATU-SATUNYA jalur perubahan peran: pegawai tidak bisa mempromosikan
+ * dirinya sendiri, dan pendaftaran baru selalu dianggap pegawai (staff).
+ */
 export const setUserRoleWithPin = mutation({
   args: {
     userId: v.id("users"),
@@ -221,34 +241,57 @@ export const saveChannelOptions = mutation({
       .query("appSettings")
       .withIndex("key", (q) => q.eq("key", "main"))
       .unique();
+
     const clean = (arr?: string[]) =>
       arr
         ?.map((s) => s.trim())
         .filter(Boolean)
         .filter((s, i, a) => a.indexOf(s) === i);
+
+    // Siapkan nilai final untuk tiap field. Jika argumen tidak dikirim,
+    // pertahankan nilai yang sudah ada di dokumen (jangan sampai daftar
+    // yang lama tertimpa undefined saat menyimpan dari UI berbeda).
+    const nextPlatforms =
+      platforms !== undefined
+        ? clean(platforms)
+        : (row?.platforms ?? [
+            "Shopee",
+            "TikTok Shop",
+            "Tokopedia",
+            "Website",
+            "WA",
+            "Offline",
+          ]);
+    const nextExpeditions =
+      expeditions !== undefined
+        ? clean(expeditions)
+        : (row?.expeditions ?? [
+            "JNE",
+            "J&T",
+            "SiCepat",
+            "AnterAja",
+            "Instant",
+            "Ambil Sendiri",
+          ]);
+    const nextThreshold =
+      lowStockThreshold !== undefined
+        ? Number.isFinite(lowStockThreshold) && lowStockThreshold >= 0
+          ? Math.floor(lowStockThreshold)
+          : 5
+        : (row?.lowStockThreshold ?? 5);
+
     if (row) {
       await ctx.db.patch(row._id, {
-        ...(platforms !== undefined ? { platforms: clean(platforms) } : {}),
-        ...(expeditions !== undefined
-          ? { expeditions: clean(expeditions) }
-          : {}),
-        ...(lowStockThreshold !== undefined
-          ? {
-              lowStockThreshold:
-                Number.isFinite(lowStockThreshold) && lowStockThreshold >= 0
-                  ? Math.floor(lowStockThreshold)
-                  : 5,
-            }
-          : {}),
+        platforms: nextPlatforms,
+        expeditions: nextExpeditions,
+        lowStockThreshold: nextThreshold,
       });
     } else {
       await ctx.db.insert("appSettings", {
         key: "main",
-        platforms: clean(platforms),
-        expeditions: clean(expeditions),
-        ...(lowStockThreshold !== undefined
-          ? { lowStockThreshold: Math.floor(lowStockThreshold) }
-          : {}),
+        platforms: nextPlatforms,
+        expeditions: nextExpeditions,
+        lowStockThreshold: nextThreshold,
       });
     }
   },

@@ -8,8 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "preview": "vite preview",
-    "deploy": "bun run build && bunx firebase-tools deploy --only hosting"
+    "preview": "vite preview"
   },
   "dependencies": {
     "@convex-dev/auth": "^0.0.90",

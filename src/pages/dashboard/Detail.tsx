@@ -20,6 +20,7 @@ import {
   formatDateTime,
   formatRupiah,
   formatRupiahShort,
+  friendlyErrorMessage,
   productLabel,
   relativeDayLabel,
 } from "@/lib/warehouse";
@@ -507,7 +508,7 @@ function ProductEditDialog({
       toast.success("Perubahan tersimpan.");
       onClose();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Gagal menyimpan.");
+      toast.error(friendlyErrorMessage(err, "Gagal menyimpan."));
     } finally {
       setSaving(false);
     }

@@ -321,3 +321,28 @@ export type ProductListItem = {
   avgHpp: number;
   stockValue: number;
 };
+
+/**
+ * Rapikan pesan error dari Convex agar pendek dan bisa dibaca user.
+ *
+ * Mentah: "[CONVEX M(warehouse:upsertProduct)] [Request ID: ...] Server
+ * Error: Uncaught Error: Kode \"X\" sudah terdaftar. ...\n  Called by client"
+ * Hasil: 'Kode "X" sudah terdaftar.'
+ */
+export function friendlyErrorMessage(
+  err: unknown,
+  fallback = "Terjadi kesalahan.",
+): string {
+  const raw =
+    err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  if (!raw) return fallback;
+
+  // Buang baris kedua ("  Called by client") dan info teknis di depan.
+  let msg = raw.split("\n")[0].trim();
+  const marker = "Server Error:";
+  const idx = msg.lastIndexOf(marker);
+  if (idx !== -1) msg = msg.slice(idx + marker.length).trim();
+  msg = msg.replace(/^(?:Uncaught Error:\s*)+/, "").trim();
+
+  return msg || fallback;
+}

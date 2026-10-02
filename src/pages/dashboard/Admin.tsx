@@ -27,7 +27,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ImageUpload } from "@/components/ImageUpload";
-import { formatRupiah } from "@/lib/warehouse";
+import { formatRupiah, friendlyErrorMessage } from "@/lib/warehouse";
 import { useAction, useMutation, useQuery } from "convex/react";
 import {
   AlertTriangle,
@@ -1476,7 +1476,7 @@ function ProductFormDialog({
       toast.success("Produk baru tersimpan.");
       onClose();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Gagal menyimpan.");
+      toast.error(friendlyErrorMessage(err, "Gagal menyimpan."));
     } finally {
       setSaving(false);
     }

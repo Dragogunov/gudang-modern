@@ -14,7 +14,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ImageUpload } from "@/components/ImageUpload";
-import { formatRupiah, formatRupiahShort } from "@/lib/warehouse";
+import {
+  formatRupiah,
+  formatRupiahShort,
+  friendlyErrorMessage,
+} from "@/lib/warehouse";
 import { useMutation, useQuery } from "convex/react";
 import {
   ArrowDownLeft,
@@ -328,7 +332,11 @@ export default function Stok() {
         </div>
       )}
 
-      <AddProductDialog open={addOpen} onClose={() => setAddOpen(false)} />
+      <AddProductDialog
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        products={products}
+      />
 
       <MarkDeadDialog
         target={deadTarget}
@@ -506,9 +514,11 @@ function DeleteProductDialog({
 function AddProductDialog({
   open,
   onClose,
+  products,
 }: {
   open: boolean;
   onClose: () => void;
+  products?: Array<{ code: string; name: string; color: string; size: string }>;
 }) {
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
@@ -524,6 +534,13 @@ function AddProductDialog({
 
   const upsertProduct = useMutation(api.warehouse.upsertProduct);
   const setProductImage = useMutation(api.warehouse.setProductImage);
+
+  // Cegah duplikat kode produk langsung di form (server juga memvalidasi).
+  const duplicate = useMemo(() => {
+    const q = code.trim().toLowerCase();
+    if (!q) return undefined;
+    return products?.find((p) => p.code.trim().toLowerCase() === q);
+  }, [products, code]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -545,7 +562,7 @@ function AddProductDialog({
       onClose();
       return { id: res.id };
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Gagal menyimpan.");
+      toast.error(friendlyErrorMessage(err, "Gagal menyimpan produk."));
       return undefined;
     } finally {
       setSaving(false);
@@ -585,6 +602,16 @@ function AddProductDialog({
                 placeholder="mis. AZN-001"
                 required
               />
+              {duplicate && (
+                <p className="text-xs leading-snug text-destructive">
+                  Kode{" "}
+                  <span className="font-mono font-semibold">
+                    {duplicate.code}
+                  </span>{" "}
+                  sudah dipakai produk "{duplicate.name}". Untuk menambah
+                  stok produk ini, gunakan tombol Masuk di kartu produknya.
+                </p>
+              )}
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="p-name">Nama produk *</Label>
@@ -660,7 +687,11 @@ function AddProductDialog({
             <Button type="button" variant="ghost" onClick={onClose}>
               Batal
             </Button>
-            <Button type="submit" disabled={saving} className="gap-2">
+            <Button
+              type="submit"
+              disabled={saving || !!duplicate}
+              className="gap-2"
+            >
               {saving && <Loader2 className="size-4 animate-spin" />}
               Simpan
             </Button>

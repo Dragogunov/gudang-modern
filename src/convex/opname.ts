@@ -168,13 +168,22 @@ export const applyOpname = mutation({
         remaining -= take;
       }
     } else if (diff > 0) {
-      // Stok fisik lebih banyak: tambahkan batch koreksi baru (unitCost 0 =
+      // Stok fisik lebih banyak: tambahkan batch koreksi (unitCost 0 =
       // tidak mengubah nilai persediaan; HPP nyata menyusul via barang masuk).
+      // receivedAt dinormalisasi ke tengah malam WIB agar konsisten dengan
+      // sistem batch-per-tanggal (label QR kode+tanggal).
+      const wibKey = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Jakarta",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(now);
+      const dayStart = new Date(`${wibKey}T00:00:00+07:00`).getTime();
       await ctx.db.insert("stockBatches", {
         productId: opname.productId,
         quantity: diff,
         initialQuantity: diff,
-        receivedAt: now,
+        receivedAt: dayStart,
         note: "Koreksi stock opname",
         createdBy: userId,
       });

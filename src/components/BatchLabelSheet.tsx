@@ -126,9 +126,19 @@ export function BatchLabelSheet({
           >
             <img src={qr} alt="QR batch" className="size-16 rounded bg-white p-1" />
             <div className="text-xs">
-              <p className="font-mono text-sm font-semibold">{batch.code}</p>
+              <p className="text-sm font-bold">{batch.name}</p>
+              {(batch.color && batch.color !== "-") ||
+              (batch.size && batch.size !== "-") ? (
+                <p className="font-medium">
+                  {[batch.color, batch.size]
+                    .filter((v) => v && v !== "-")
+                    .join(" · ")}
+                </p>
+              ) : null}
+              <p className="font-mono text-muted-foreground">
+                {batch.code} · Masuk {shortLabelDate(batch.receivedAt)}
+              </p>
               <p className="text-muted-foreground">
-                Masuk {shortLabelDate(batch.receivedAt)} ·{" "}
                 {batch.initialQuantity} {batch.unit}
                 {batch.unitCost !== undefined
                   ? ` · HPP ${batch.unitCost.toLocaleString("id-ID")}`
@@ -150,12 +160,17 @@ export function BatchLabelSheet({
                 <img src={qr} alt="" className="lbl-qr" referrerPolicy="no-referrer" />
               )}
               <div className="lbl-text">
-                <p className="lbl-code">{batch.code}</p>
                 <p className="lbl-name">{batch.name}</p>
-                <p className="lbl-sub">
-                  {batch.color && batch.color !== "-" ? `${batch.color} · ` : ""}
-                  {batch.size && batch.size !== "-" ? `${batch.size} · ` : ""}
-                  Masuk {shortLabelDate(batch.receivedAt)}
+                <p className="lbl-variant">
+                  {[
+                    batch.color && batch.color !== "-" ? batch.color : "",
+                    batch.size && batch.size !== "-" ? batch.size : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || " "}
+                </p>
+                <p className="lbl-code">
+                  {batch.code} · Masuk {shortLabelDate(batch.receivedAt)}
                 </p>
               </div>
             </div>

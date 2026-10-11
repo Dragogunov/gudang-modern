@@ -298,8 +298,9 @@ export const recordReturn = mutation({
     const now = Date.now();
 
     if (direction === "customer") {
-      // Barang kembali dari pelanggan: masukkan ke batch stok yang masih
-      // terbuka paling tua supaya FIFO tetap konsisten (nilai HPP ikut batch).
+      // Barang kembali dari pelanggan: masuk ke batch stok pada TANGGAL
+      // RETUR (WIB) — merge bila tanggal itu sudah punya batch; bila tidak,
+      // buat batch retur baru tanggal itu (HPP ikut HPP default produk).
       const open = (
         await ctx.db
           .query("stockBatches")
@@ -311,6 +312,10 @@ export const recordReturn = mutation({
           (a, b) =>
             a.receivedAt - b.receivedAt || a._creationTime - b._creationTime,
         );
+      const returnDay = await wibDayBounds(now);
+      const sameDay = open.filter(
+        (b) => b.receivedAt >= returnDay.start && b.receivedAt < returnDay.end,
+      );
       let targetBatchId: Id<"stockBatches"> | undefined = undefined;
       if (toDefect) {
         // Retur pelanggan langsung masuk ke STOK DEFECT (bukan stok normal):
@@ -339,10 +344,19 @@ export const recordReturn = mutation({
           createdBy: userId,
           createdByName: user?.name ?? user?.email ?? undefined,
         });
+      } else if (sameDay.length > 0) {
+        // Tanggal retur sudah punya batch → gabungkan (1 batch = 1 tanggal).
+        const target = sameDay[0];
+        await ctx.db.patch(target._id, {
+          quantity: target.quantity + quantity,
+          initialQuantity: target.initialQuantity + quantity,
+        });
+        targetBatchId = target._id;
       } else if (open.length > 0) {
         const target = open[0];
         await ctx.db.patch(target._id, {
           quantity: target.quantity + quantity,
+          initialQuantity: target.initialQuantity + quantity,
         });
         targetBatchId = target._id;
       } else {
@@ -352,7 +366,7 @@ export const recordReturn = mutation({
           quantity,
           initialQuantity: quantity,
           unitCost: product.defaultCost ?? undefined,
-          receivedAt: now,
+          receivedAt: returnDay.start,
           note: "Retur dari pelanggan",
           createdBy: userId,
         });
@@ -1580,12 +1594,54 @@ export const updateMovement = mutation({
       }
       const costChanged =
         unitCost !== undefined && unitCost !== (batch.unitCost ?? 0);
-      await ctx.db.patch(batch._id, {
-        quantity: batch.quantity + qtyDiff,
-        initialQuantity: batch.initialQuantity + qtyDiff,
-        ...(costChanged ? { unitCost } : {}),
-        ...(dateChanged ? { receivedAt: movedAt as number } : {}),
-      });
+      // Tanggal baru dinormalisasi ke tengah malam WIB (1 batch = 1 tanggal).
+      // Bila tanggal baru menabrak batch lain milik produk yang sama,
+      // gabungkan isinya ke batch itu (label tetap 1 tanggal = 1 batch).
+      let newReceivedAt: number | undefined = undefined;
+      let mergeTarget: Doc<"stockBatches"> | undefined = undefined;
+      if (dateChanged) {
+        const day = await wibDayBounds(movedAt as number);
+        const others = (
+          await ctx.db
+            .query("stockBatches")
+            .withIndex("by_product", (q) => q.eq("productId", m.productId))
+            .collect()
+        ).filter(
+          (b) =>
+            b._id !== batch._id &&
+            b.receivedAt >= day.start &&
+            b.receivedAt < day.end,
+        );
+        if (others.length > 0) {
+          mergeTarget = others[0];
+        }
+        newReceivedAt = day.start;
+      }
+      if (mergeTarget) {
+        // Gabungkan batch lama ke target tanggal-baru lalu hapus batch lama.
+        await ctx.db.patch(mergeTarget._id, {
+          quantity: mergeTarget.quantity + batch.quantity,
+          initialQuantity: mergeTarget.initialQuantity + batch.initialQuantity,
+          ...(mergeTarget.unitCost === undefined && batch.unitCost
+            ? { unitCost: batch.unitCost }
+            : {}),
+          ...(mergeTarget.supplierId === undefined && batch.supplierId
+            ? { supplierId: batch.supplierId }
+            : {}),
+        });
+        await ctx.db.delete(batch._id);
+        // Movement mengikuti batch target.
+        await ctx.db.patch(id, { batchId: mergeTarget._id });
+      } else {
+        await ctx.db.patch(batch._id, {
+          quantity: batch.quantity + qtyDiff,
+          initialQuantity: batch.initialQuantity + qtyDiff,
+          ...(costChanged ? { unitCost } : {}),
+          ...(newReceivedAt !== undefined
+            ? { receivedAt: newReceivedAt }
+            : {}),
+        });
+      }
     } else if (qtyChanged) {
       // Batch tidak ditemukan (mis. sudah habis terpakai FIFO):
       // buat batch penyesuaian supaya stok tetap konsisten.
@@ -1594,7 +1650,7 @@ export const updateMovement = mutation({
         quantity: newQty,
         initialQuantity: newQty,
         unitCost: unitCost ?? m.unitCost,
-        receivedAt: movedAt ?? m.movedAt,
+        receivedAt: await wibDayBounds(movedAt ?? m.movedAt).then((d) => d.start),
         note: "Penyesuaian edit riwayat",
       });
     }
@@ -1716,14 +1772,39 @@ export const updateStockBatch = mutation({
       throw new Error("Tanggal masuk tidak boleh di masa depan.");
     }
 
+    // Tanggal masuk selalu dinormalisasi ke tengah malam WIB (1 batch =
+    // 1 tanggal) dan tidak boleh menabrak tanggal batch lain milik produk
+    // yang sama — itu akan merusak pemetaan label QR (kode+tanggal).
+    let effectiveReceivedAt: number | undefined = undefined;
+    if (receivedAt !== undefined && receivedAt !== batch.receivedAt) {
+      const day = await wibDayBounds(receivedAt);
+      const others = (
+        await ctx.db
+          .query("stockBatches")
+          .withIndex("by_product", (q) => q.eq("productId", batch.productId))
+          .collect()
+      ).filter(
+        (b) =>
+          b._id !== id &&
+          b.receivedAt >= day.start &&
+          b.receivedAt < day.end,
+      );
+      if (others.length > 0) {
+        throw new Error(
+          `Tanggal ${day.key} sudah dipakai batch lain produk ini. Gabungkan stoknya dulu atau pilih tanggal berbeda.`,
+        );
+      }
+      effectiveReceivedAt = day.start;
+    }
+
     await ctx.db.patch(id, {
       quantity: batch.quantity + qtyDiff,
       initialQuantity: newInitial,
       ...(unitCost !== undefined && unitCost !== (batch.unitCost ?? 0)
         ? { unitCost }
         : {}),
-      ...(receivedAt !== undefined && receivedAt !== batch.receivedAt
-        ? { receivedAt }
+      ...(effectiveReceivedAt !== undefined
+        ? { receivedAt: effectiveReceivedAt }
         : {}),
       ...(note !== undefined ? { note: note.trim() || undefined } : {}),
       ...(supplierId !== undefined
@@ -1758,8 +1839,8 @@ export const updateStockBatch = mutation({
       await ctx.db.patch(movement._id, {
         ...(qtyDiff !== 0 ? { quantity: newInitial } : {}),
         ...(unitCost !== undefined ? { unitCost } : {}),
-        ...(receivedAt !== undefined && receivedAt !== batch.receivedAt
-          ? { movedAt: receivedAt }
+        ...(effectiveReceivedAt !== undefined
+          ? { movedAt: effectiveReceivedAt }
           : {}),
         ...(!movement.isReturn && note !== undefined
           ? { note: note.trim() || undefined }

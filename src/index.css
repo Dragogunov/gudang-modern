@@ -165,17 +165,17 @@
     width: 64px;
     height: 64px;
   }
-  .lbl-code {
-    font-family: ui-monospace, monospace;
+  .lbl-name {
     font-weight: 700;
     font-size: 11px;
     line-height: 1.2;
   }
-  .lbl-name {
-    font-size: 11px;
+  .lbl-variant {
+    font-size: 10px;
     line-height: 1.2;
   }
-  .lbl-sub {
+  .lbl-code {
+    font-family: ui-monospace, monospace;
     font-size: 10px;
     color: #3f3f46;
     line-height: 1.2;

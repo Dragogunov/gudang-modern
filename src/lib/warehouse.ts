@@ -307,6 +307,8 @@ export function buildWhatsAppStockReport(
   return lines.join("\n");
 }
 
+import QRCode from "qrcode";
+
 export type ProductListItem = {
   _id: Id<"products">;
   code: string;
@@ -345,4 +347,39 @@ export function friendlyErrorMessage(
   msg = msg.replace(/^(?:Uncaught Error:\s*)+/, "").trim();
 
   return msg || fallback;
+}
+
+/* ------------- Label QR batch barang masuk ------------- */
+
+/**
+ * Bentuk isi label QR batch: "KODE|2026-10-11".
+ * Format dipakai juga oleh parser alur Scan (see parseScanEntry).
+ */
+export function batchLabelPayload(code: string, receivedAt: number): string {
+  return `${code.trim()}|${localDateKey(receivedAt)}`;
+}
+
+/**
+ * Hasilkan data URL PNG qr label batch (utilitas untuk sheet cetak).
+ */
+export async function makeBatchQrDataUrl(
+  payload: string,
+  pixels = 160,
+): Promise<string> {
+  return QRCode.toDataURL(payload, {
+    margin: 1,
+    width: pixels,
+    errorCorrectionLevel: "M",
+    color: { dark: "#111827", light: "#ffffff" },
+  });
+}
+
+/** Label tanggal singkat utk label cetak: "11/10/26". */
+export function shortLabelDate(ms: number): string {
+  return new Intl.DateTimeFormat("id-ID", {
+    timeZone: "Asia/Jakarta",
+    day: "2-digit",
+    month: "2-digit",
+    year: "2-digit",
+  }).format(ms);
 }

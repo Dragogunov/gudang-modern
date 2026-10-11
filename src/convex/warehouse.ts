@@ -6,7 +6,7 @@ import {
   type QueryCtx,
   type MutationCtx,
 } from "./_generated/server";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { warehouseRoleValidator } from "./schema";
 
 /**
@@ -131,6 +131,13 @@ export const getProductByCode = query({
       batchCount: open.length,
       avgHpp: stock > 0 ? stockValue / stock : 0,
       stockValue,
+      // Batch terbuka utk alur scan label QR (kode+tanggal masuk):
+      // id batch memetakan sumber pengambilan di mutation stockOut.
+      openBatches: open.map((b) => ({
+        _id: b._id,
+        receivedAt: b.receivedAt,
+        quantity: b.quantity,
+      })),
     };
   },
 });
@@ -225,6 +232,43 @@ async function allocateFifo(
     remaining -= take;
   }
   return allocations;
+}
+
+/**
+ * Ambil batas waktu [mulai, selesai) untuk satu tanggal kalender WIB
+ * (UTC+7). Input "YYYY-MM-DD" atau timestamp — keduanya dinormalisasi
+ * ke tengah malam WIB tanggal tersebut.
+ */
+async function wibDayBounds(
+  date: string | number,
+): Promise<{ start: number; end: number; key: string }> {
+  const NUM_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  let y: number;
+  let m: number;
+  let d: number;
+  if (typeof date === "number") {
+    // Waktu WIB = UTC + 7 jam → geser maju untuk membaca tanggal WIB.
+    const shift = new Date(date + 7 * 3600_000);
+    y = shift.getUTCFullYear();
+    m = shift.getUTCMonth() + 1;
+    d = shift.getUTCDate();
+  } else {
+    const mMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date.trim());
+    if (!mMatch) throw new Error(`Format tanggal tidak valid: "${date}"`);
+    y = parseInt(mMatch[1], 10);
+    m = parseInt(mMatch[2], 10);
+    d = parseInt(mMatch[3], 10);
+  }
+  const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 1 : 0;
+  const dim = m === 2 ? NUM_DAYS[1] + leap : (NUM_DAYS[m - 1] ?? 31);
+  if (y < 1970 || y > 2200 || m < 1 || m > 12 || d < 1 || d > dim) {
+    throw new Error(`Tanggal tidak valid: "${date}"`);
+  }
+  // Tengah malam WIB tanggal itu = 17:00 UTC hari sebelumnya =
+  // Date.UTC(tahun, bulan-1, tanggal) - 7 jam (bukan +7).
+  const msUtc = Date.UTC(y, m - 1, d) - 7 * 3600_000;
+  const key = `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  return { start: msUtc, end: msUtc + 86_400_000, key };
 }
 
 /**
@@ -1137,15 +1181,82 @@ export const stockIn = mutation({
     const product = await ctx.db.get(productId);
     if (!product) throw new Error("Produk tidak ditemukan.");
 
+    // Batch = kelompok barang masuk pada TANGGAL yang sama (WIB).
+    // Semua batch tanggal sama digabung agar label QR "kode + tanggal"
+    // selalu mengarah ke tepat satu batch.
+    const day = await wibDayBounds(receivedAt ?? Date.now());
+
     const user = await ctx.db.get(userId);
-    const now = Date.now();
+
+    const sameDay = (
+      await ctx.db
+        .query("stockBatches")
+        .withIndex("by_product", (q) => q.eq("productId", productId))
+        .collect()
+    ).filter((b) => b.receivedAt >= day.start && b.receivedAt < day.end);
+    if (sameDay.length > 1) {
+      // Data lama (sebelum sistem per-tanggal) bisa punya >1 batch pada
+      // tanggal yang sama — gabungkan dulu ke batch tertua agar label QR
+      // "kode + tanggal" selalu mengarah ke tepat satu batch.
+      const keeper = sameDay.reduce((a, b) =>
+        a._creationTime <= b._creationTime ? a : b,
+      );
+      for (const b of sameDay) {
+        if (b._id === keeper._id) continue;
+        await ctx.db.patch(keeper._id, {
+          quantity: keeper.quantity + b.quantity,
+          initialQuantity: keeper.initialQuantity + b.initialQuantity,
+        });
+        keeper.quantity += b.quantity;
+        keeper.initialQuantity += b.initialQuantity;
+        if (!keeper.unitCost && b.unitCost) keeper.unitCost = b.unitCost;
+        if (!keeper.supplierId && b.supplierId)
+          keeper.supplierId = b.supplierId;
+        if (!keeper.note && b.note) keeper.note = b.note;
+        await ctx.db.delete(b._id);
+      }
+      keeper.receivedAt = day.start;
+      await ctx.db.patch(keeper._id, { receivedAt: day.start });
+    }
+
+    if (sameDay.length > 0) {
+      // Barang masuk tanggal sama digabung ke batch yang sudah ada
+      // (1 batch = 1 tanggal masuk = 1 label QR). Movement "in" tetap
+      // dicatat sebagai riwayat transaksi tersendiri.
+      const target = sameDay[0];
+      await ctx.db.patch(target._id, {
+        quantity: target.quantity + quantity,
+        initialQuantity: target.initialQuantity + quantity,
+        ...(unitCost !== undefined && (target.unitCost ?? 0) !== unitCost
+          ? { unitCost }
+          : {}),
+        ...(supplierId !== undefined && !target.supplierId
+          ? { supplierId: supplierId ?? undefined }
+          : {}),
+      });
+
+      await ctx.db.insert("movements", {
+        productId,
+        type: "in",
+        quantity,
+        unitCost: unitCost ?? undefined,
+        batchId: target._id,
+        note: note?.trim() || undefined,
+        movedAt: day.start,
+        createdBy: userId,
+        createdByName: user?.name ?? user?.email ?? undefined,
+        source: "manual",
+      });
+
+      return { batchId: target._id, merged: true };
+    }
 
     const batchId = await ctx.db.insert("stockBatches", {
       productId,
       quantity,
       initialQuantity: quantity,
       unitCost: unitCost ?? undefined,
-      receivedAt: receivedAt ?? now,
+      receivedAt: day.start,
       supplierId: supplierId ?? undefined,
       note: note?.trim() || undefined,
       createdBy: userId,
@@ -1158,7 +1269,7 @@ export const stockIn = mutation({
       unitCost: unitCost ?? undefined,
       batchId, // link ke batch supaya edit/hapus riwayat bisa menyesuaikan stok
       note: note?.trim() || undefined,
-      movedAt: receivedAt ?? now,
+      movedAt: day.start,
       createdBy: userId,
       createdByName: user?.name ?? user?.email ?? undefined,
       source: "manual",
@@ -1169,13 +1280,18 @@ export const stockIn = mutation({
 });
 
 /**
- * Barang keluar: otomatis FIFO. Mengurangi batch paling tua dulu, lalu
- * mencatat alokasi per batch di kartu stok.
+ * Barang keluar. Pengambilan stok:
+ *  1. Bila `fromBatchIds` diisi (hasil scan label QR "kode + tanggal masuk"),
+ *     ambil dari batch-batch itu dulu (urut tertua).
+ *  2. Sisa yang belum tercakup (atau tanpa label) dialokasikan FIFO batch
+ *     tertua — jadi transaksi tetap jalan walau label lama stoknya habis.
+ * HPP mengikuti batch yang benar-benar dipakai.
  */
 export const stockOut = mutation({
   args: {
     productId: v.id("products"),
     quantity: v.number(),
+    fromBatchIds: v.optional(v.array(v.id("stockBatches"))),
     movedAt: v.optional(v.number()),
     reference: v.optional(v.string()),
     note: v.optional(v.string()),
@@ -1185,7 +1301,7 @@ export const stockOut = mutation({
   },
   handler: async (
     ctx,
-    { productId, quantity, movedAt, reference, note, source, platform, expedition },
+    { productId, quantity, fromBatchIds, movedAt, reference, note, source, platform, expedition },
   ) => {
     const userId = await requireActiveUser(ctx);
     if (!Number.isFinite(quantity) || quantity <= 0) {
@@ -1194,7 +1310,66 @@ export const stockOut = mutation({
     const product = await ctx.db.get(productId);
     if (!product) throw new Error("Produk tidak ditemukan.");
 
-    const allocations = await allocateFifo(ctx, productId, quantity);
+    // 1) Alokasi dari batch sumber (label QR) — urut tertua dulu.
+    const allocations: Array<{
+      batchId: Id<"stockBatches">;
+      quantity: number;
+    }> = [];
+    let remaining = quantity;
+    const fromIds = (fromBatchIds ?? []).filter(
+      (bid, i, arr) => arr.indexOf(bid) === i,
+    );
+    const fromBatches = (
+      await Promise.all(fromIds.map((bid) => ctx.db.get(bid)))
+    )
+      .filter(
+        (b): b is Doc<"stockBatches"> =>
+          b !== null && b.productId === productId && b.quantity > 0,
+      )
+      .sort(
+        (a, b) =>
+          a.receivedAt - b.receivedAt || a._creationTime - b._creationTime,
+      );
+    for (const b of fromBatches) {
+      if (remaining <= 0) break;
+      const take = Math.min(b.quantity, remaining);
+      allocations.push({ batchId: b._id, quantity: take });
+      remaining -= take;
+    }
+
+    // 2) Sisa dialokasikan FIFO dari semua batch (termasuk yang sudah di atas).
+    if (remaining > 0) {
+      const batches = (
+        await ctx.db
+          .query("stockBatches")
+          .withIndex("by_product", (q) => q.eq("productId", productId))
+          .collect()
+      )
+        .filter((b) => b.quantity > 0)
+        .sort(
+          (a, b) =>
+            a.receivedAt - b.receivedAt || a._creationTime - b._creationTime,
+        );
+      const total = batches.reduce((s, b) => s + b.quantity, 0);
+      if (total < remaining) {
+        const fromLabel = fromIds.length > 0;
+        throw new Error(
+          fromLabel
+            ? `Stok tidak cukup untuk isi label ini. Sisa stok produk: ${total}, diminta: ${quantity}.`
+            : `Stok tidak cukup. Sisa stok: ${total}, diminta: ${quantity}.`,
+        );
+      }
+      for (const b of batches) {
+        if (remaining <= 0) break;
+        const already = allocations
+          .filter((a) => a.batchId === b._id)
+          .reduce((s, a) => s + a.quantity, 0);
+        const take = Math.min(b.quantity - already, remaining);
+        if (take <= 0) continue;
+        allocations.push({ batchId: b._id, quantity: take });
+        remaining -= take;
+      }
+    }
 
     // HPP FIFO: jumlahkan nilai tiap batch yang dipakai, lalu kurangi stoknya
     let totalHpp = 0;

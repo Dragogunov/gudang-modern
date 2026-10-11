@@ -15,6 +15,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ImageUpload } from "@/components/ImageUpload";
+import {
+  BatchLabelSheet,
+  type BatchLabelData,
+} from "@/components/BatchLabelSheet";
 import { useAuth } from "@/hooks/use-auth";
 import {
   formatDateTime,
@@ -34,6 +38,7 @@ import {
   Loader2,
   Lock,
   Pencil,
+  QrCode,
   Trash2,
 } from "lucide-react";
 import { useState } from "react";
@@ -50,6 +55,7 @@ export default function Detail() {
   const [outOpen, setOutOpen] = useState(false);
   const [editingBatch, setEditingBatch] = useState<BatchRow | null>(null);
   const [deletingBatch, setDeletingBatch] = useState<BatchRow | null>(null);
+  const [labelBatch, setLabelBatch] = useState<BatchLabelData | null>(null);
 
   const data = useQuery(
     api.warehouse.getProduct,
@@ -298,6 +304,31 @@ export default function Detail() {
                         : "HPP belum diisi"}
                     </p>
                   </div>
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-8 text-muted-foreground hover:text-foreground"
+                      aria-label="Cetak label QR batch"
+                      title="Cetak label QR batch"
+                      disabled={b.quantity <= 0}
+                      onClick={() =>
+                        setLabelBatch({
+                          batchId: b._id,
+                          code: p.code,
+                          name: p.name,
+                          color: p.color,
+                          size: p.size,
+                          unit: p.unit,
+                          receivedAt: b.receivedAt,
+                          initialQuantity: b.initialQuantity,
+                          unitCost: b.unitCost,
+                        })
+                      }
+                    >
+                      <QrCode className="size-3.5" />
+                    </Button>
+                  </div>
                   {isSupervisor && (
                     <div className="flex shrink-0 items-center gap-0.5">
                       <Button
@@ -417,7 +448,18 @@ export default function Detail() {
         onClose={() => setEditOpen(false)}
       />
       {inOpen && (
-        <StockInDialog productId={p._id} unit={p.unit} onClose={() => setInOpen(false)} />
+        <StockInDialog
+          productId={p._id}
+          unit={p.unit}
+          onClose={() => setInOpen(false)}
+          onBatchCreated={(b) => {
+            setInOpen(false);
+            setLabelBatch(b);
+          }}
+        />
+      )}
+      {labelBatch && (
+        <BatchLabelSheet batch={labelBatch} onClose={() => setLabelBatch(null)} />
       )}
       {outOpen && (
         <StockOutDialog
@@ -636,10 +678,22 @@ function StockInDialog({
   productId,
   unit,
   onClose,
+  onBatchCreated,
 }: {
   productId: Id<"products">;
   unit: string;
   onClose: () => void;
+  onBatchCreated?: (b: {
+    batchId: Id<"stockBatches">;
+    code: string;
+    name: string;
+    color?: string;
+    size?: string;
+    unit: string;
+    receivedAt: number;
+    initialQuantity: number;
+    unitCost?: number;
+  }) => void;
 }) {
   const [qty, setQty] = useState("10");
   const [cost, setCost] = useState("");
@@ -654,6 +708,7 @@ function StockInDialog({
 
   const stockIn = useMutation(api.warehouse.stockIn);
   const suppliers = useQuery(api.settings.listSuppliers, {});
+  const product = useQuery(api.warehouse.getProduct, { id: productId });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -665,7 +720,7 @@ function StockInDialog({
     setSaving(true);
     try {
       const receivedAt = new Date(`${date}T00:00:00+07:00`).getTime();
-      await stockIn({
+      const res = await stockIn({
         productId,
         quantity: n,
         unitCost: cost ? Number(cost) : undefined,
@@ -673,8 +728,23 @@ function StockInDialog({
         supplierId: supplierId ? (supplierId as Id<"suppliers">) : undefined,
         note: note || undefined,
       });
-      toast.success(`${n} ${unit} masuk — batch FIFO baru dibuat.`);
-      onClose();
+      toast.success(`${n} ${unit} masuk — batch ${date} dibuat.`);
+      const p = product?.product;
+      if (onBatchCreated && p) {
+        onBatchCreated({
+          batchId: res.batchId,
+          code: p.code,
+          name: p.name,
+          color: p.color,
+          size: p.size,
+          unit: p.unit,
+          receivedAt,
+          initialQuantity: n,
+          unitCost: cost ? Number(cost) : undefined,
+        });
+      } else {
+        onClose();
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Gagal menyimpan.");
     } finally {
@@ -688,7 +758,8 @@ function StockInDialog({
         <DialogHeader>
           <DialogTitle>Barang Masuk</DialogTitle>
           <DialogDescription>
-            Batch baru akan masuk antrean FIFO sesuai tanggal masuk.
+            Satu batch per tanggal masuk. Setelah tersimpan, label QR batch
+            siap dicetak untuk ditempel ke tiap pcs.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">

@@ -25,19 +25,31 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { formatRupiah, productLabel } from "@/lib/warehouse";
+import { formatRupiah, localDateKey, productLabel } from "@/lib/warehouse";
 
 const REGION_ID = "warehouse-scanner-region";
 
 /**
  * Parse satu baris hasil scan menjadi kode + qty opsional.
  * Format yang didukung:
+ *   AZN-001|2026-10-11   (label batch barang masuk — kode|tanggal)
  *   AZN-001 x3   ·  AZN-001 *3  ·  AZN-001 :3  ·  AZN-001 ×3
  *   AZN-001 3    (dua token, token kedua angka)
  *   AZN-001      (tanpa qty → default 1)
  */
-export function parseScanEntry(raw: string): { code: string; qty?: number } {
+export function parseScanEntry(
+  raw: string,
+): { code: string; qty?: number; labelDate?: string } {
   const line = raw.trim();
+  // 0) Label batch barang masuk: "KODE|2026-10-11" (opsional " x3" di belakang).
+  const m0 = line.match(/^(.{1,64}?)\|(\d{4}-\d{2}-\d{2})(?:\s+[*x×:]\s*(\d+))?$/i);
+  if (m0 && m0[1].trim()) {
+    return {
+      code: m0[1].trim(),
+      ...(m0[3] ? { qty: parseInt(m0[3], 10) } : {}),
+      labelDate: m0[2],
+    };
+  }
   // 1) Separator dengan spasi di depan: "KODE x3", "KODE *3", dst.
   const m1 = line.match(/^(.+?)\s+[*x×:]\s*(\d+)$/i);
   if (m1 && m1[1].trim()) {
@@ -97,7 +109,7 @@ function labelKind(label: string): "platform" | "expedition" | null {
  *   Platform: Shopee | Ekspedisi: JNE | AZN-001 x3   (satu baris)
  */
 export function parseScanPayload(decoded: string): {
-  entries: Array<{ code: string; qty?: number }>;
+  entries: Array<{ code: string; qty?: number; labelDate?: string }>;
   platform?: string;
   expedition?: string;
 } {
@@ -105,7 +117,7 @@ export function parseScanPayload(decoded: string): {
     .split(/[\n,;]+/)
     .map((l) => l.trim())
     .filter(Boolean);
-  const entries: Array<{ code: string; qty?: number }> = [];
+  const entries: Array<{ code: string; qty?: number; labelDate?: string }> = [];
   let platform: string | undefined;
   let expedition: string | undefined;
 
@@ -157,6 +169,10 @@ type CartItem = {
   unit: string;
   stock: number;
   qty: number;
+  /** Tanggal masuk dari label batch ("2026-10-11") — bila ada, hasil scan label. */
+  labelDate?: string;
+  /** Sumber batch hasil query (unalk mengikuti labelDate). */
+  batchIds?: Id<"stockBatches">[];
 };
 
 export default function Scan() {
@@ -167,7 +183,7 @@ export default function Scan() {
   // diproses satu per satu supaya multi-kode baru dalam satu QR semuanya
   // benar-benar masuk keranjang.
   const [pendingQueue, setPendingQueue] = useState<
-    Array<{ code: string; qty: number }>
+    Array<{ code: string; qty: number; labelDate?: string }>
   >([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   // Platform & ekspedisi transaksi keluar ini — bisa terisi otomatis dari
@@ -187,10 +203,10 @@ export default function Scan() {
   const lastScanRef = useRef<{ code: string; at: number }>({ code: "", at: 0 });
 
   const stockOut = useMutation(api.warehouse.stockOut);
-  const headCode = pendingQueue[0]?.code;
+  const head = pendingQueue[0];
   const foundProduct = useQuery(
     api.warehouse.getProductByCode,
-    headCode ? { code: headCode } : "skip",
+    head ? { code: head.code } : "skip",
   );
   const today = useQuery(api.warehouse.todayRange, {});
   const appSettings = useQuery(api.settings.getAppSettings, {});
@@ -239,11 +255,18 @@ export default function Scan() {
   }, [expanded]);
 
   const addEntryToCart = useCallback(
-    (entry: { code: string; qty?: number }) => {
+    (entry: { code: string; qty?: number; labelDate?: string }) => {
       const code = entry.code.trim();
       if (!code) return;
       const add = entry.qty && entry.qty > 0 ? entry.qty : 1;
-      setPendingQueue((q) => [...q, { code, qty: add }]);
+      setPendingQueue((q) => [
+        ...q,
+        {
+          code,
+          qty: add,
+          ...(entry.labelDate ? { labelDate: entry.labelDate } : {}),
+        },
+      ]);
     },
     [],
   );
@@ -271,16 +294,35 @@ export default function Scan() {
       );
     }
     setCart((c) => {
-      const idx = c.findIndex((i) => i.productId === p._id);
+      // Kunci kerangka per produk + tanggal label: label tanggal beda tampil
+      // sebagai baris terpisah supaya sumber batch tidak tercampur.
+      const idx = c.findIndex(
+        (i) =>
+          i.productId === p._id &&
+          (i.labelDate ?? "") === (head.labelDate ?? ""),
+      );
+      // Cari batch sumber bila hasil scan label (kode|tanggal masuk).
+      let batchIds: Id<"stockBatches">[] | undefined;
+      if (head.labelDate && p.openBatches) {
+        batchIds = p.openBatches
+          .filter(
+            (b) => localDateKey(b.receivedAt) === head.labelDate,
+          )
+          .map((b) => b._id);
+      }
       if (idx >= 0) {
-        // Kode sudah ada di keranjang → tambahkan qty, hormati batas stok.
+        // Baris sama sudah ada → tambahkan qty, hormati batas stok.
         const cur = c[idx];
         const merged =
           p.stock > 0
             ? Math.min(cur.qty + qty, p.stock)
             : cur.qty + qty;
         const next = [...c];
-        next[idx] = { ...cur, qty: merged };
+        next[idx] = {
+          ...cur,
+          qty: merged,
+          ...(batchIds ? { batchIds } : {}),
+        };
         return next;
       }
       return [
@@ -292,6 +334,8 @@ export default function Scan() {
           unit: p.unit,
           stock: p.stock,
           qty,
+          ...(head.labelDate ? { labelDate: head.labelDate } : {}),
+          ...(batchIds ? { batchIds } : {}),
         },
       ];
     });
@@ -366,18 +410,30 @@ export default function Scan() {
     setManualCode("");
   };
 
-  const updateQty = (productId: Id<"products">, qty: number) => {
+  const updateQty = (
+    productId: Id<"products">,
+    qty: number,
+    labelDate?: string,
+  ) => {
     setCart((c) =>
       c.map((i) =>
-        i.productId === productId
+        i.productId === productId && (i.labelDate ?? "") === (labelDate ?? "")
           ? { ...i, qty: Math.max(1, Math.min(i.stock || 1, qty)) }
           : i,
       ),
     );
   };
 
-  const removeItem = (productId: Id<"products">) => {
-    setCart((c) => c.filter((i) => i.productId !== productId));
+  const removeItem = (productId: Id<"products">, labelDate?: string) => {
+    setCart((c) =>
+      c.filter(
+        (i) =>
+          !(
+            i.productId === productId &&
+            (i.labelDate ?? "") === (labelDate ?? "")
+          ),
+      ),
+    );
   };
 
   const handleConfirmAll = async () => {
@@ -386,21 +442,27 @@ export default function Scan() {
     try {
       let totalHpp = 0;
       let totalQty = 0;
+      let viaLabel = 0;
       for (const item of cart) {
         const res = await stockOut({
           productId: item.productId,
           quantity: item.qty,
+          ...(item.batchIds && item.batchIds.length > 0
+            ? { fromBatchIds: item.batchIds }
+            : {}),
           source: "scan",
           platform: platform || undefined,
           expedition: expedition || undefined,
         });
         totalHpp += res.totalHpp;
         totalQty += item.qty;
+        if (item.batchIds && item.batchIds.length > 0) viaLabel++;
       }
       setLastOut({ items: cart.length, qty: totalQty, hpp: totalHpp });
       setCart([]);
       toast.success(
-        `${cart.length} produk (${totalQty} unit) tercatat keluar · HPP ${formatRupiah(totalHpp)}`,
+        `${cart.length} produk (${totalQty} unit) tercatat keluar · HPP ${formatRupiah(totalHpp)}` +
+          (viaLabel > 0 ? ` · ${viaLabel} dari label batch` : ""),
       );
     } catch (err) {
       toast.error(
@@ -627,7 +689,7 @@ export default function Scan() {
             <div className="flex flex-col gap-2">
               {cart.map((item) => (
                 <Card
-                  key={item.productId}
+                  key={`${item.productId}-${item.labelDate ?? ""}`}
                   className="rounded-2xl border-border/70 card-soft"
                 >
                   <CardContent className="flex flex-wrap items-center gap-3 p-3.5">
@@ -636,8 +698,15 @@ export default function Scan() {
                         {item.label}
                       </p>
                       <p className="text-xs text-muted-foreground">
-                        <span className="font-mono">{item.code}</span> · stok{" "}
-                        {item.stock} {item.unit}
+                        <span className="font-mono">{item.code}</span> ·{" "}
+                        {item.labelDate ? (
+                          <span className="font-medium text-primary">
+                            batch {item.labelDate}
+                          </span>
+                        ) : (
+                          <span>FIFO</span>
+                        )}{" "}
+                        · stok {item.stock} {item.unit}
                         {item.qty > item.stock && (
                           <span className="ml-1 font-semibold text-destructive">
                             (melebihi stok!)
@@ -651,7 +720,9 @@ export default function Scan() {
                         variant="outline"
                         className="size-8"
                         aria-label="Kurangi"
-                        onClick={() => updateQty(item.productId, item.qty - 1)}
+                        onClick={() =>
+                          updateQty(item.productId, item.qty - 1, item.labelDate)
+                        }
                       >
                         −
                       </Button>
@@ -661,7 +732,11 @@ export default function Scan() {
                         min={1}
                         value={item.qty}
                         onChange={(e) =>
-                          updateQty(item.productId, parseInt(e.target.value, 10) || 1)
+                          updateQty(
+                            item.productId,
+                            parseInt(e.target.value, 10) || 1,
+                            item.labelDate,
+                          )
                         }
                         className="h-8 w-16 text-center text-sm font-semibold"
                       />
@@ -670,7 +745,9 @@ export default function Scan() {
                         variant="outline"
                         className="size-8"
                         aria-label="Tambah"
-                        onClick={() => updateQty(item.productId, item.qty + 1)}
+                        onClick={() =>
+                          updateQty(item.productId, item.qty + 1, item.labelDate)
+                        }
                       >
                         <Plus className="size-3.5" />
                       </Button>
@@ -682,7 +759,9 @@ export default function Scan() {
                         variant="ghost"
                         className="size-8 text-muted-foreground"
                         aria-label="Hapus dari keranjang"
-                        onClick={() => removeItem(item.productId)}
+                        onClick={() =>
+                          removeItem(item.productId, item.labelDate)
+                        }
                       >
                         <Trash2 className="size-3.5" />
                       </Button>

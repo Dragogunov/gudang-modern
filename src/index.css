@@ -139,3 +139,45 @@
       0 4px 14px -2px oklch(0.185 0.02 265 / 0.07);
   }
 }
+
+/* ------------- Cetak label QR batch (BatchLabelSheet) ------------- */
+
+@media print {
+  /* Sembunyikan semua isi halaman saat mencetak label. */
+  body * {
+    visibility: hidden;
+  }
+  /* Tampilkan hanya label-label. */
+  .lbl,
+  .lbl * {
+    visibility: visible;
+  }
+  /* Label menempel dari pojok kiri-atas halaman. */
+  .lbl {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px;
+    border: 1px dashed #d4d4d8;
+    page-break-inside: avoid;
+  }
+  .lbl-qr {
+    width: 64px;
+    height: 64px;
+  }
+  .lbl-code {
+    font-family: ui-monospace, monospace;
+    font-weight: 700;
+    font-size: 11px;
+    line-height: 1.2;
+  }
+  .lbl-name {
+    font-size: 11px;
+    line-height: 1.2;
+  }
+  .lbl-sub {
+    font-size: 10px;
+    color: #3f3f46;
+    line-height: 1.2;
+  }
+}

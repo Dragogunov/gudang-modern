@@ -44,8 +44,15 @@ import {
   Coins,
   Palette,
   Ruler,
+  Table2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+
+const chipCls = (active: boolean) =>
+  "rounded-full border px-3 py-1 text-xs font-medium transition-colors " +
+  (active
+    ? "border-primary bg-primary text-primary-foreground"
+    : "border-border bg-card text-muted-foreground hover:text-foreground");
 
 /* Warna palet pie yang kontras di light & dark mode. */
 const PIE_COLORS = [
@@ -78,10 +85,31 @@ type TopProduct = {
   hasPrice: boolean;
 };
 
+type SeriesRow = {
+  color: string;
+  qty: number;
+  cells: number[];
+};
+
+type SeriesData = {
+  name: string;
+  totalQty: number;
+  sizes: string[];
+  colTotals: number[];
+  rows: SeriesRow[];
+  bestColor: { name: string; qty: number; pct: number } | null;
+  worstColor: { name: string; qty: number; pct: number } | null;
+  bestSize: { name: string; qty: number; pct: number } | null;
+  worstSize: { name: string; qty: number; pct: number } | null;
+};
+
 export default function Tren() {
   const [rangeKey, setRangeKey] = useState("30");
   const [topMode, setTopMode] = useState<"qty" | "revenue">("qty");
   const [usageMode, setUsageMode] = useState<"colors" | "sizes">("colors");
+  // Series yang dipilih di panel "Rekap Per Series" — default = yang
+  // paling banyak keluar pada periode ini.
+  const [seriesName, setSeriesName] = useState<string>("");
 
   const args = analyticsArgsFromKey(rangeKey);
   const data = useQuery(api.warehouse.getTrendAnalytics, args);
@@ -116,6 +144,10 @@ export default function Tren() {
     : 1;
   const usage = usageMode === "colors" ? data.topColors : data.topSizes;
 
+  const perSeries = data.perSeries as SeriesData[];
+  const selectedSeries =
+    perSeries.find((s) => s.name === seriesName) ?? perSeries[0];
+
   return (
     <div className="flex flex-col gap-6">
       {/* Header */}
@@ -127,7 +159,7 @@ export default function Tren() {
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
             Grafik barang keluar &amp; masuk, komposisi warna/size, top
-            produk, dan rekap kebutuhan khusus non-penjualan.
+            produk, rekap per series, dan kebutuhan khusus non-penjualan.
           </p>
         </div>
         <select
@@ -333,6 +365,205 @@ export default function Tren() {
                 </div>
               ))}
             </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Rekap per series: warna × size + analisis + grafik bar */}
+      <Card className="rounded-2xl border-border/70 card-soft">
+        <CardContent className="p-4 sm:p-5">
+          <p className="flex items-center gap-2 text-sm font-semibold">
+            <Table2 className="size-4 text-primary" />
+            Rekap Per Series
+          </p>
+          {perSeries.length === 0 || !selectedSeries ? (
+            <p className="mt-6 text-center text-sm text-muted-foreground">
+              Belum ada penjualan pada periode ini — rekap per series muncul
+              setelah ada barang keluar.
+            </p>
+          ) : (
+            <>
+              {/* Pemilih series */}
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {perSeries.map((s) => (
+                  <button
+                    key={s.name}
+                    type="button"
+                    onClick={() => setSeriesName(s.name)}
+                    className={chipCls(seriesName === s.name)}
+                  >
+                    {s.name} ({s.totalQty})
+                  </button>
+                ))}
+              </div>
+
+              {/* 1. Tabel rekap warna × ukuran */}
+              <p className="mt-5 mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                1. Rekap penjualan berdasarkan warna dan ukuran
+              </p>
+              <div className="overflow-x-auto rounded-xl border border-border/70">
+                <table className="w-full text-xs">
+                  <thead className="bg-muted/60">
+                    <tr>
+                      <th className="px-3 py-2 text-left font-semibold text-muted-foreground">
+                        Warna
+                      </th>
+                      {selectedSeries.sizes.map((sz) => (
+                        <th
+                          key={sz}
+                          className="px-3 py-2 text-center font-semibold text-muted-foreground"
+                        >
+                          {sz}
+                        </th>
+                      ))}
+                      <th className="px-3 py-2 text-right font-semibold text-muted-foreground">
+                        Total
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {selectedSeries.rows.map((row) => (
+                      <tr
+                        key={row.color}
+                        className="border-t border-border/50"
+                      >
+                        <td className="px-3 py-1.5 font-medium">
+                          {row.color}
+                        </td>
+                        {row.cells.map((q, i) => (
+                          <td
+                            key={i}
+                            className={cn(
+                              "px-3 py-1.5 text-center tabular-nums",
+                              q === 0 && "text-muted-foreground/50",
+                            )}
+                          >
+                            {q}
+                          </td>
+                        ))}
+                        <td className="px-3 py-1.5 text-right font-bold tabular-nums">
+                          {row.qty}
+                        </td>
+                      </tr>
+                    ))}
+                    <tr className="border-t border-border bg-muted/40">
+                      <td className="px-3 py-2 font-bold">Total</td>
+                      {selectedSeries.colTotals.map((t, i) => (
+                        <td
+                          key={i}
+                          className="px-3 py-2 text-center font-bold tabular-nums"
+                        >
+                          {t}
+                        </td>
+                      ))}
+                      <td className="px-3 py-2 text-right font-bold tabular-nums">
+                        {selectedSeries.totalQty}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              {/* 2. Analisis penjualan */}
+              <p className="mt-6 mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                2. Analisis penjualan
+              </p>
+              <div className="grid gap-3 rounded-xl border border-border/70 bg-muted/20 p-4 sm:grid-cols-2">
+                <div>
+                  <p className="text-xs text-muted-foreground">
+                    Total penjualan
+                  </p>
+                  <p className="text-xl font-bold tabular-nums">
+                    {selectedSeries.totalQty} pcs
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">
+                    Warna terlaris
+                  </p>
+                  <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                    {selectedSeries.bestColor?.name ?? "-"}
+                  </p>
+                  {selectedSeries.bestColor && (
+                    <p className="text-[11px] tabular-nums text-muted-foreground">
+                      {selectedSeries.bestColor.qty} pcs ·{" "}
+                      {selectedSeries.bestColor.pct}%
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Ukuran terlaris</p>
+                  <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                    {selectedSeries.bestSize?.name ?? "-"}
+                  </p>
+                  {selectedSeries.bestSize && (
+                    <p className="text-[11px] tabular-nums text-muted-foreground">
+                      {selectedSeries.bestSize.qty} pcs ·{" "}
+                      {selectedSeries.bestSize.pct}%
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">
+                    Ukuran tersendat
+                  </p>
+                  <p className="text-sm font-bold text-red-600 dark:text-red-400">
+                    {selectedSeries.worstSize?.name ?? "-"}
+                  </p>
+                  {selectedSeries.worstSize && (
+                    <p className="text-[11px] tabular-nums text-muted-foreground">
+                      {selectedSeries.worstSize.qty} pcs ·{" "}
+                      {selectedSeries.worstSize.pct}%
+                    </p>
+                  )}
+                </div>
+                {selectedSeries.worstColor && selectedSeries.rows.length > 1 && (
+                  <div className="sm:col-span-2">
+                    <p className="text-xs text-muted-foreground">
+                      Warna paling rendah
+                    </p>
+                    <p className="text-sm font-bold text-red-600 dark:text-red-400">
+                      {selectedSeries.worstColor.name}
+                    </p>
+                    <p className="text-[11px] tabular-nums text-muted-foreground">
+                      {selectedSeries.worstColor.qty} pcs ·{" "}
+                      {selectedSeries.worstColor.pct}%
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* 3. Grafik penjualan per warna */}
+              <p className="mt-6 mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                3. Grafik penjualan per warna
+              </p>
+              <div className="space-y-2">
+                {selectedSeries.rows.map((row, i) => {
+                  const maxQty = selectedSeries.rows[0]?.qty || 1;
+                  return (
+                    <div key={row.color} className="flex items-center gap-2">
+                      <span className="w-24 shrink-0 truncate text-xs font-medium">
+                        {row.color}
+                      </span>
+                      <div className="h-4 flex-1 overflow-hidden rounded-full bg-muted">
+                        <div
+                          className="h-full rounded-full"
+                          style={{
+                            width: `${Math.max((row.qty / maxQty) * 100, 2)}%`,
+                            background: PIE_COLORS[
+                              i % PIE_COLORS.length
+                            ],
+                          }}
+                        />
+                      </div>
+                      <span className="w-14 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+                        {row.qty} pcs
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
           )}
         </CardContent>
       </Card>

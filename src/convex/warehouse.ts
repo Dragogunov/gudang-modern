@@ -2909,8 +2909,105 @@ export const getTrendAnalytics = query({
     );
     const topSizes = pctQty2(
       Array.from(allSizeMap.values()).sort((a, b) => b.qty - a.qty).slice(0, 10),
-      outRows.reduce((s, m) => s + m.quantity, 0),
+      saleOutRows.reduce((s, m) => s + m.quantity, 0),
     );
+
+    /* ---------- Rekap per series (warna × size) ---------- */
+    // Untuk tiap series (nama produk), tabulatasi qty keluar per warna
+    // (baris) × size (kolom) termasuk totalnya — layaknya rekap di gambar:
+    // "Rekap penjualan berdasarkan warna dan ukuran".
+    const seriesSet = new Map<
+      string,
+      {
+        colors: Map<string, { qty: number; sizes: Map<string, number> }>;
+        sizeOrder: Map<string, number>;
+        totalQty: number;
+      }
+    >();
+    for (const m of saleOutRows) {
+      const p = productInfo.get(m.productId);
+      if (!p) continue;
+      const color = p.color?.trim() || "(tanpa warna)";
+      const size = p.size?.trim() || "All Size";
+      let s = seriesSet.get(p.name);
+      if (!s) {
+        s = { colors: new Map(), sizeOrder: new Map(), totalQty: 0 };
+        seriesSet.set(p.name, s);
+      }
+      s.totalQty += m.quantity;
+      if (!s.sizeOrder.has(size)) s.sizeOrder.set(size, s.sizeOrder.size);
+      const c = s.colors.get(color) ?? { qty: 0, sizes: new Map<string, number>() };
+      c.qty += m.quantity;
+      c.sizes.set(size, (c.sizes.get(size) ?? 0) + m.quantity);
+      s.colors.set(color, c);
+    }
+    // Urutan size konsisten: All Size dulu, lalu S M L XL XXL XXXL …
+    const SIZE_ORDER_FULL = [
+      "All Size",
+      "Free Size",
+      "S",
+      "M",
+      "L",
+      "XL",
+      "XXL",
+      "XXXL",
+      "4XL",
+      "5XL",
+    ];
+    const sizeRankFull = (s: string): number => {
+      const idx = SIZE_ORDER_FULL.indexOf(s);
+      return idx === -1 ? SIZE_ORDER_FULL.length + s.length : idx;
+    };
+    const perSeries = Array.from(seriesSet.entries())
+      .map(([name, s]) => {
+        const sizes = Array.from(s.sizeOrder.keys()).sort(
+          (a, b) => sizeRankFull(a) - sizeRankFull(b) || a.localeCompare(b),
+        );
+        const rows = Array.from(s.colors.entries())
+          .map(([color, { qty, sizes: sizeMap2 }]) => ({
+            color,
+            qty,
+            cells: sizes.map((sz) => sizeMap2.get(sz) ?? 0),
+          }))
+          .sort((a, b) => b.qty - a.qty)
+          .slice(0, 15);
+        const colTotals = sizes.map((_, ci) =>
+          rows.reduce((acc, r) => acc + r.cells[ci], 0),
+        );
+        const totalQty = rows.reduce((acc, r) => acc + r.qty, 0);
+        // Warna & size terlaris (serta yang tidak jual) untuk panel analisis.
+        const bestColor = rows[0];
+        const worstColor = rows[rows.length - 1];
+        const bestSize = sizes
+          .map((sz, ci) => ({ size: sz, qty: colTotals[ci] }))
+          .sort((a, b) => b.qty - a.qty)[0];
+        const worstSize = sizes
+          .map((sz, ci) => ({ size: sz, qty: colTotals[ci] }))
+          .sort((a, b) => a.qty - b.qty)[0];
+        const pct = (q: number) =>
+          totalQty > 0 ? Math.round((q / totalQty) * 1000) / 10 : 0;
+        return {
+          name,
+          totalQty,
+          sizes,
+          colTotals,
+          rows,
+          bestColor: bestColor
+            ? { name: bestColor.color, qty: bestColor.qty, pct: pct(bestColor.qty) }
+            : null,
+          worstColor: worstColor
+            ? { name: worstColor.color, qty: worstColor.qty, pct: pct(worstColor.qty) }
+            : null,
+          bestSize: bestSize
+            ? { name: bestSize.size, qty: bestSize.qty, pct: pct(bestSize.qty) }
+            : null,
+          worstSize: worstSize
+            ? { name: worstSize.size, qty: worstSize.qty, pct: pct(worstSize.qty) }
+            : null,
+        };
+      })
+      .sort((a, b) => b.totalQty - a.totalQty)
+      .slice(0, 30);
 
     return {
       periodDays,
@@ -2934,6 +3031,7 @@ export const getTrendAnalytics = query({
         categories: specialCategories,
         products: specialProducts.slice(0, 10),
       },
+      perSeries,
     };
   },
 });

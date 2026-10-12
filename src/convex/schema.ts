@@ -99,6 +99,18 @@ const schema = defineSchema(
       // Kanal & logistik (opsional, diisi saat barang keluar)
       platform: v.optional(v.string()), // mis. "Shopee", "WA", "Website"
       expedition: v.optional(v.string()), // mis. "JNE", "J&T", "Ambil Sendiri"
+      // Kategori kebutuhan barang keluar: "sale" (penjualan normal) atau
+      // kebutuhan khusus non-penjualan (KOL, sample/konten, dll) yang tetap
+      // mengurangi stok tetapi direkap terpisah.
+      outCategory: v.optional(
+        v.union(
+          v.literal("sale"),
+          v.literal("kol"),
+          v.literal("sample"),
+          v.literal("konten"),
+          v.literal("lainnya"),
+        ),
+      ),
       // Retur
       isReturn: v.optional(v.boolean()), // penanda transaksi retur
       returnReason: v.optional(v.string()), // alasan retur

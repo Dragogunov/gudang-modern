@@ -21,6 +21,7 @@ import {
   RotateCcw,
   ScanLine,
   Settings,
+  TrendingUp,
   UserCog,
 } from "lucide-react";
 import { useEffect } from "react";
@@ -35,8 +36,8 @@ const nav = [
   { to: "/dashboard/defect", label: "Defect", icon: CircleOff },
   { to: "/dashboard/retur", label: "Retur", icon: RotateCcw },
   { to: "/dashboard/laporan", label: "Laporan", icon: FileBarChart2 },
+  { to: "/dashboard/tren", label: "Tren", icon: TrendingUp },
 ];
-
 export default function AppShell() {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
@@ -142,7 +143,7 @@ export default function AppShell() {
 
       {/* Bottom nav (mobile) */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-border/70 bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md sm:hidden">
-        <div className="mx-auto grid max-w-lg grid-cols-7">
+        <div className="mx-auto grid max-w-lg grid-cols-8">
           {nav.map((item) => (
             <NavLink
               key={item.to}

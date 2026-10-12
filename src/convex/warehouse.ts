@@ -1312,10 +1312,32 @@ export const stockOut = mutation({
     source: v.optional(v.union(v.literal("manual"), v.literal("scan"))),
     platform: v.optional(v.string()), // mis. "Shopee", "WA", "Website"
     expedition: v.optional(v.string()), // mis. "JNE", "J&T", "Ambil Sendiri"
+    // Kategori kebutuhan: "sale" (default, penjualan normal) atau
+    // kebutuhan khusus non-penjualan (kol/sample/konten/lainnya).
+    outCategory: v.optional(
+      v.union(
+        v.literal("sale"),
+        v.literal("kol"),
+        v.literal("sample"),
+        v.literal("konten"),
+        v.literal("lainnya"),
+      ),
+    ),
   },
   handler: async (
     ctx,
-    { productId, quantity, fromBatchIds, movedAt, reference, note, source, platform, expedition },
+    {
+      productId,
+      quantity,
+      fromBatchIds,
+      movedAt,
+      reference,
+      note,
+      source,
+      platform,
+      expedition,
+      outCategory,
+    },
   ) => {
     const userId = await requireActiveUser(ctx);
     if (!Number.isFinite(quantity) || quantity <= 0) {
@@ -1409,6 +1431,10 @@ export const stockOut = mutation({
       source: source ?? "manual",
       platform: platform?.trim() || undefined,
       expedition: expedition?.trim() || undefined,
+      outCategory:
+        outCategory === undefined || outCategory === "sale"
+          ? undefined
+          : outCategory,
     });
 
     return { movementId, allocations, totalHpp, avgHppOut: totalHpp / quantity };
@@ -2635,5 +2661,279 @@ export const seedDemoData = mutation({
     }
 
     return { seeded: true };
+  },
+});
+
+/* ------------------- Analitik Tren (Laporan Tren) ------------------- */
+
+/**
+ * Analitik tren barang keluar & masuk untuk halaman "Laporan Tren":
+ *  - tren harian in/out (grafik garis)
+ *  - pie chart warna & size yang keluar per series (nama produk)
+ *  - top produk keluar, bisa diurutkan berdasarkan qty atau nilai jual
+ *  - varian (warna/size) yang paling sering keluar
+ *  - rekap kebutuhan khusus non-penjualan (KOL/sample/konten/lainnya)
+ */
+export const getTrendAnalytics = query({
+  args: {
+    days: v.optional(v.number()),
+    months: v.optional(v.number()),
+    startDate: v.optional(v.number()),
+    endDate: v.optional(v.number()),
+  },
+  handler: async (ctx, { days, months, startDate, endDate }) => {
+    const now = Date.now();
+
+    const wibDayStart = (offsetDays: number): number => {
+      const key = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Jakarta",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(now - offsetDays * 86_400_000);
+      return new Date(`${key}T00:00:00+07:00`).getTime();
+    };
+    const wibMonthStart = (monthsBack: number): number => {
+      const key = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Jakarta",
+        year: "numeric",
+        month: "2-digit",
+      }).format(now);
+      const [y, m] = key.split("-").map(Number);
+      const anchor = new Date(Date.UTC(y, m - 1 - monthsBack, 1));
+      return anchor.getTime() - 7 * 60 * 60 * 1000;
+    };
+
+    const hasCustom =
+      startDate !== undefined && endDate !== undefined && endDate > startDate;
+    const useMonths = months !== undefined;
+    const periodDays = hasCustom
+      ? Math.max(1, Math.round((endDate - startDate) / 86_400_000))
+      : useMonths
+        ? Math.round((wibMonthStart(0) - wibMonthStart(1)) / 86_400_000)
+        : (days ?? 30);
+    const periodStart = hasCustom
+      ? startDate
+      : useMonths
+        ? wibMonthStart(0)
+        : wibDayStart(periodDays - 1);
+    const periodEnd = hasCustom ? endDate : now + 60_000;
+
+    const allMovements = await ctx.db
+      .query("movements")
+      .withIndex("by_date", (q) =>
+        q.gte("movedAt", periodStart).lt("movedAt", periodEnd),
+      )
+      .collect();
+    const products = await ctx.db.query("products").collect();
+    const productInfo = new Map(products.map((p) => [p._id, p]));
+
+    const period = allMovements.filter(
+      (m) => m.movedAt >= periodStart && m.movedAt < periodEnd,
+    );
+    const outRows = period.filter((m) => m.type === "out");
+    const inRows = period.filter((m) => m.type === "in");
+
+    /* ---------- Tren harian in/out ---------- */
+    const dayStarts: number[] = [];
+    for (let i = 0; i < 800; i++) {
+      const s = wibDayStart(i);
+      if (s < periodStart) break;
+      if (s < periodEnd && periodEnd - s <= 120 * 86_400_000) dayStarts.push(s);
+    }
+    dayStarts.reverse();
+    const daily = dayStarts.map((s) => {
+      const e = s + 86_400_000;
+      const dOut = allMovements.filter(
+        (m) => m.type === "out" && m.movedAt >= s && m.movedAt < e,
+      );
+      const dIn = allMovements.filter(
+        (m) => m.type === "in" && m.movedAt >= s && m.movedAt < e,
+      );
+      return {
+        day: new Intl.DateTimeFormat("id-ID", {
+          timeZone: "Asia/Jakarta",
+          day: "numeric",
+          month: "short",
+        }).format(s),
+        outQty: dOut.reduce((acc, m) => acc + m.quantity, 0),
+        inQty: dIn.reduce((acc, m) => acc + m.quantity, 0),
+      };
+    });
+
+    /* ---------- Ringkasan periode ---------- */
+    const outQty = outRows.reduce((s, m) => s + m.quantity, 0);
+    const inQty = inRows.reduce((s, m) => s + m.quantity, 0);
+    const saleOutRows = outRows.filter((m) => !m.outCategory);
+    const specialOutRows = outRows.filter((m) => m.outCategory !== undefined);
+    const specialQty = specialOutRows.reduce((s, m) => s + m.quantity, 0);
+
+    const categoryLabel: Record<string, string> = {
+      kol: "KOL",
+      sample: "Sample",
+      konten: "Konten",
+      lainnya: "Lainnya",
+    };
+    const catMap = new Map<
+      string,
+      { category: string; label: string; count: number; qty: number }
+    >();
+    for (const m of specialOutRows) {
+      const cat = m.outCategory ?? "lainnya";
+      const e =
+        catMap.get(cat) ?? { category: cat, label: categoryLabel[cat] ?? cat, count: 0, qty: 0 };
+      e.count += 1;
+      e.qty += m.quantity;
+      catMap.set(cat, e);
+    }
+    const specialCategories = Array.from(catMap.values()).sort((a, b) => b.qty - a.qty);
+
+    const specialProductMap = new Map<
+      Id<"products">,
+      { qty: number; count: number; categories: string[] }
+    >();
+    for (const m of specialOutRows) {
+      const e = specialProductMap.get(m.productId) ?? { qty: 0, count: 0, categories: [] };
+      e.qty += m.quantity;
+      e.count += 1;
+      const cat = m.outCategory ?? "lainnya";
+      if (!e.categories.includes(cat)) e.categories.push(cat);
+      specialProductMap.set(m.productId, e);
+    }
+    const specialProducts = Array.from(specialProductMap.entries())
+      .map(([productId, v]) => {
+        const p = productInfo.get(productId);
+        return {
+          productId,
+          name: p
+            ? [p.name, p.color, p.size]
+                .filter((x) => x && x !== "-")
+                .join(" · ")
+            : "(produk dihapus)",
+          code: p?.code ?? "-",
+          ...v,
+          categories: v.categories.map((c) => categoryLabel[c] ?? c),
+        };
+      })
+      .sort((a, b) => b.qty - a.qty);
+
+    /* ---------- Top produk keluar (per nama produk/series) ---------- */
+    const prodMap = new Map<
+      string,
+      { productId: Id<"products"> | null; name: string; qty: number; count: number; revenue: number }
+    >();
+    for (const m of saleOutRows) {
+      const p = productInfo.get(m.productId);
+      const name = p?.name ?? "(produk dihapus)";
+      const price = p?.sellingPrice ?? 0;
+      const e =
+        prodMap.get(name) ??
+        { productId: p?._id ?? null, name, qty: 0, count: 0, revenue: 0 };
+      e.qty += m.quantity;
+      e.count += 1;
+      // Nilai jual: qty keluar × harga jual per unit (0 bila belum diisi).
+      e.revenue += price * m.quantity;
+      prodMap.set(name, e);
+    }
+    const topProducts = Array.from(prodMap.values())
+      .map((v) => ({
+        productId: v.productId,
+        name: v.name,
+        color: "",
+        qty: v.qty,
+        txns: v.count,
+        revenue: v.revenue,
+        hasPrice: v.revenue > 0,
+      }))
+      .sort((a, b) => b.qty - a.qty)
+      .slice(0, 20);
+
+    /* ---------- Pie warna & size per series ---------- */
+    const seriesKey = (p: { name: string }) => p.name;
+    const seriesTop = topProducts[0]?.name;
+    const colorMap = new Map<string, { name: string; qty: number }>();
+    const sizeMap = new Map<string, { name: string; qty: number }>();
+    let pieSeriesQty = 0;
+    for (const m of saleOutRows) {
+      const p = productInfo.get(m.productId);
+      if (!p || seriesKey(p) !== seriesTop) continue;
+      pieSeriesQty += m.quantity;
+      const color = p.color?.trim() || "(tanpa warna)";
+      const size = p.size?.trim() || "All Size";
+      const ce = colorMap.get(p.color) ?? { name: color, qty: 0 };
+      ce.qty += m.quantity;
+      colorMap.set(p.color, ce);
+      const se = sizeMap.get(p.size) ?? { name: size, qty: 0 };
+      se.qty += m.quantity;
+      sizeMap.set(p.size, se);
+    }
+    const addPct = (arr: Array<{ name: string; qty: number }>, total: number) =>
+      arr.map((x) => ({
+        ...x,
+        pct: total > 0 ? Math.round((x.qty / total) * 1000) / 10 : 0,
+      }));
+    const seriesColorPie = addPct(
+      Array.from(colorMap.values()).sort((a, b) => b.qty - a.qty).slice(0, 12),
+      pieSeriesQty,
+    );
+    const seriesSizePie = addPct(
+      Array.from(sizeMap.values()).sort((a, b) => b.qty - a.qty).slice(0, 12),
+      pieSeriesQty,
+    );
+
+    /* ---------- Warna & size yang sering keluar ---------- */
+    const allColorMap = new Map<string, { name: string; qty: number; count: number }>();
+    const allSizeMap = new Map<string, { name: string; qty: number; count: number }>();
+    for (const m of saleOutRows) {
+      const p = productInfo.get(m.productId);
+      if (!p) continue;
+      const color = p.color?.trim() || "(tanpa warna)";
+      const ce = allColorMap.get(color) ?? { name: color, qty: 0, count: 0 };
+      ce.qty += m.quantity;
+      ce.count += 1;
+      allColorMap.set(color, ce);
+      const size = p.size?.trim() || "All Size";
+      const se = allSizeMap.get(size) ?? { name: size, qty: 0, count: 0 };
+      se.qty += m.quantity;
+      se.count += 1;
+      allSizeMap.set(size, se);
+    }
+    const pctQty2 = (arr: Array<{ name: string; qty: number; count: number }>, total: number) =>
+      arr.map((x) => ({
+        ...x,
+        pct: total > 0 ? Math.round((x.qty / total) * 1000) / 10 : 0,
+      }));
+    const topColors = pctQty2(
+      Array.from(allColorMap.values()).sort((a, b) => b.qty - a.qty).slice(0, 10),
+      saleOutRows.reduce((s, m) => s + m.quantity, 0),
+    );
+    const topSizes = pctQty2(
+      Array.from(allSizeMap.values()).sort((a, b) => b.qty - a.qty).slice(0, 10),
+      outRows.reduce((s, m) => s + m.quantity, 0),
+    );
+
+    return {
+      periodDays,
+      outQty,
+      inQty,
+      outCount: outRows.length,
+      inCount: inRows.length,
+      daily,
+      topProducts,
+      pieSeries: {
+        seriesName: seriesTop ?? "-",
+        totalQty: pieSeriesQty,
+        colors: seriesColorPie,
+        sizes: seriesSizePie,
+      },
+      topColors,
+      topSizes,
+      special: {
+        totalQty: specialQty,
+        totalCount: specialOutRows.length,
+        categories: specialCategories,
+        products: specialProducts.slice(0, 10),
+      },
+    };
   },
 });

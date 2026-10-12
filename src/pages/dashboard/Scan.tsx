@@ -14,6 +14,7 @@ import {
   Layers,
   Loader2,
   Maximize2,
+  Megaphone,
   Minimize2,
   PackageX,
   Plus,
@@ -191,6 +192,12 @@ export default function Scan() {
   // diganti manual lewat selector di keranjang.
   const [platform, setPlatform] = useState("");
   const [expedition, setExpedition] = useState("");
+  // Kebutuhan barang keluar: "sale" (penjualan normal, default) atau
+  // kebutuhan khusus non-penjualan — tetap mengurangi stok tetapi
+  // direkap terpisah di Laporan Tren → Kebutuhan Khusus.
+  const [outCategory, setOutCategory] = useState<
+    "sale" | "kol" | "sample" | "konten" | "lainnya"
+  >("sale");
   const [confirming, setConfirming] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [lastOut, setLastOut] = useState<{
@@ -451,8 +458,11 @@ export default function Scan() {
             ? { fromBatchIds: item.batchIds }
             : {}),
           source: "scan",
-          platform: platform || undefined,
-          expedition: expedition || undefined,
+          platform:
+            outCategory === "sale" ? platform || undefined : undefined,
+          expedition:
+            outCategory === "sale" ? expedition || undefined : undefined,
+          outCategory: outCategory === "sale" ? undefined : outCategory,
         });
         totalHpp += res.totalHpp;
         totalQty += item.qty;
@@ -860,6 +870,48 @@ export default function Scan() {
                     </div>
                   </div>
                 </div>
+              </CardContent>
+            </Card>
+
+            {/* Kebutuhan keluar — Penjualan (default) atau non-penjualan */}
+            <Card className="mt-3 rounded-2xl border-border/70 card-soft">
+              <CardContent className="p-4">
+                <p className="flex items-center gap-1.5 text-sm font-semibold">
+                  <Megaphone className="size-4 text-primary" />
+                  Kebutuhan Barang Keluar
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Pilih kategori ini bila produk diambil BUKAN untuk dijual —
+                  mis. untuk KOL, sample, atau konten. Stok tetap berkurang,
+                  tetapi rekapannya dipisahkan dari barang terjual.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      ["sale", "Penjualan"],
+                      ["kol", "KOL"],
+                      ["sample", "Sample"],
+                      ["konten", "Konten"],
+                      ["lainnya", "Lainnya"],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setOutCategory(value)}
+                      className={chipCls(outCategory === value)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {outCategory !== "sale" && (
+                  <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-amber-600 dark:text-amber-400">
+                    <AlertTriangle className="size-3.5" />
+                    Mode kebutuhan khusus — {totalQty} unit akan direkap
+                    terpisah (bukan penjualan).
+                  </p>
+                )}
               </CardContent>
             </Card>
 

@@ -13,6 +13,7 @@ import {
   analyticsArgsFromKey,
   formatRupiah,
   formatRupiahShort,
+  periodLabelFromKey,
 } from "@/lib/warehouse";
 import { useQuery } from "convex/react";
 import {
@@ -103,8 +104,11 @@ type SeriesData = {
   worstSize: { name: string; qty: number; pct: number } | null;
 };
 
-export default function Tren() {
-  const [rangeKey, setRangeKey] = useState("30");
+/**
+ * View Tren — dirender sebagai TAB di dalam halaman Laporan.
+ * Rentang periode datang dari filter periode Laporan (props).
+ */
+export default function TrenTab({ rangeKey }: { rangeKey: string }) {
   const [topMode, setTopMode] = useState<"qty" | "revenue">("qty");
   const [usageMode, setUsageMode] = useState<"colors" | "sizes">("colors");
   // Series yang dipilih di panel "Rekap Per Series" — default = yang
@@ -127,12 +131,6 @@ export default function Tren() {
     );
   }
 
-  const daysLabel: Record<string, string> = {
-    "1": "Hari ini",
-    "7": "7 hari terakhir",
-    "30": "30 hari terakhir",
-    month: "Bulan ini",
-  };
 
   const top = [...data.topProducts].sort((a, b) =>
     topMode === "qty" ? b.qty - a.qty : b.revenue - a.revenue,
@@ -150,30 +148,6 @@ export default function Tren() {
 
   return (
     <div className="flex flex-col gap-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight sm:text-3xl">
-            <TrendingUp className="size-6 text-primary sm:size-7" />
-            Laporan Tren
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Grafik barang keluar &amp; masuk, komposisi warna/size, top
-            produk, rekap per series, dan kebutuhan khusus non-penjualan.
-          </p>
-        </div>
-        <select
-          value={rangeKey}
-          onChange={(e) => setRangeKey(e.target.value)}
-          className="h-9 rounded-lg border border-border bg-card px-3 text-sm font-medium shadow-sm"
-        >
-          <option value="1">Hari ini</option>
-          <option value="7">7 hari terakhir</option>
-          <option value="30">30 hari terakhir</option>
-          <option value="month">Bulan ini</option>
-        </select>
-      </div>
-
       {/* Ringkasan periode */}
       <div className="grid gap-3 sm:grid-cols-3">
         <Card className="rounded-2xl border-border/70 card-soft">
@@ -235,7 +209,7 @@ export default function Tren() {
             <LineChartIcon className="size-4 text-primary" />
             Tren Barang Keluar &amp; Masuk Harian
             <Badge variant="outline" className="ml-auto text-[10px]">
-              {daysLabel[rangeKey] ?? rangeKey}
+              {periodLabelFromKey(rangeKey)}
             </Badge>
           </p>
           {data.daily.length === 0 ? (

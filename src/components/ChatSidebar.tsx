@@ -14,6 +14,7 @@ import {
   ChevronRight,
   MessageCircle,
   Send,
+  Trash2,
   Users,
   X,
 } from "lucide-react";
@@ -76,6 +77,12 @@ export default function ChatSidebar() {
 
   const sendMessage = useMutation(api.chat.sendMessage);
   const heartbeat = useMutation(api.chat.heartbeat);
+  const deleteMessage = useMutation(api.chat.deleteMessage);
+  const clearHistory = useMutation(api.chat.clearHistory);
+
+  const isSupervisor =
+    (members$?.members ?? []).some((m) => m.isMe && m.role === "supervisor") ??
+    false;
 
   const me: Member | undefined = useMemo(
     () => (members$?.members ?? []).find((m) => m.isMe),
@@ -138,7 +145,8 @@ export default function ChatSidebar() {
     }
   }, [open]);
 
-  // Keyboard shortcut: Ctrl/Cmd+Shift+C untuk buka/tutup chat.
+  // Keyboard shortcut: Ctrl/Cmd+Shift+C untuk buka/tutup chat + event dari
+  // tombol Chat di bottom nav mobile.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "c") {
@@ -146,8 +154,13 @@ export default function ChatSidebar() {
         setOpen((v) => !v);
       }
     };
+    const onToggle = () => setOpen((v) => !v);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("azane:toggle-chat", onToggle);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("azane:toggle-chat", onToggle);
+    };
   }, []);
 
   const mentionCandidates = useMemo(() => {
@@ -203,15 +216,42 @@ export default function ChatSidebar() {
   const unreadCount = unread$?.unread ?? 0;
   const badge = mentionCount > 0 ? mentionCount : unreadCount;
 
+  const handleDeleteMessage = async (id: string) => {
+    try {
+      await deleteMessage({
+        messageId: id as unknown as Id<"chatMessages">,
+      });
+      toast.success("Pesan dihapus.");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Gagal menghapus pesan.",
+      );
+    }
+  };
+
+  const handleClearHistory = () => {
+    if (!confirm("Hapus SELURUH riwayat chat untuk semua orang? Tindakan ini tidak bisa dibatalkan.")) return;
+    void clearHistory({})
+      .then((r: { deleted: number }) =>
+        toast.success(`${r.deleted} pesan dihapus.`),
+      )
+      .catch((err: unknown) =>
+        toast.error(
+          err instanceof Error ? err.message : "Gagal menghapus riwayat.",
+        ),
+      );
+  };
+
   return (
     <>
-      {/* Tab pemantik di kiri (selalu terlihat, tidak menutupi konten) */}
+      {/* Tab pemantik di kiri — hanya desktop; di mobile tombol Chat ada
+          di bottom nav (lihat AppShell) */}
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-label={open ? "Tutup chat" : "Buka chat"}
         className={cn(
-          "group fixed left-0 top-24 z-50 flex items-center gap-2 rounded-r-xl border-y border-r border-l-0 border-border/70 bg-card/95 py-3 pl-1 pr-1.5 shadow-md backdrop-blur-md transition-all hover:bg-card sm:top-28",
+          "group fixed left-0 top-24 z-50 hidden items-center gap-2 rounded-r-xl border-y border-r border-l-0 border-border/70 bg-card/95 py-3 pl-1 pr-1.5 shadow-md backdrop-blur-md transition-all hover:bg-card sm:flex sm:top-28",
           open && "opacity-0 pointer-events-none",
         )}
       >
@@ -228,7 +268,7 @@ export default function ChatSidebar() {
       {open && (
         <aside
           className={cn(
-            "fixed inset-y-0 left-0 z-50 flex w-[78vw] max-w-xs flex-col border-r border-border/70 bg-background/95 shadow-xl backdrop-blur-md",
+            "fixed inset-y-0 left-0 z-50 flex w-[min(85vw,20rem)] max-w-[85vw] flex-col border-r border-border/70 bg-background/95 shadow-xl backdrop-blur-md pb-16 sm:pb-0",
           )}
         >
           {/* Header */}
@@ -245,6 +285,18 @@ export default function ChatSidebar() {
               </div>
             </div>
             <div className="flex items-center gap-0.5">
+              {isSupervisor && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={handleClearHistory}
+                  aria-label="Hapus seluruh riwayat chat"
+                  title="Hapus seluruh riwayat chat (semua pesan)"
+                  className="text-muted-foreground hover:text-destructive"
+                >
+                  <Trash2 className="size-4" />
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 size="icon"
@@ -398,6 +450,16 @@ export default function ChatSidebar() {
                             {msg.mentionedMe && !msg.isMine && " · men-tag anda"}
                           </p>
                         </div>
+                        {msg.isMine && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteMessage(msg._id)}
+                            aria-label="Hapus pesan"
+                            className="mt-1 self-start text-muted-foreground/50 transition-colors hover:text-destructive"
+                          >
+                            <Trash2 className="size-3" />
+                          </button>
+                        )}
                       </div>
                     );
                   })}

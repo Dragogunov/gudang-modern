@@ -18,11 +18,11 @@ import {
   FileBarChart2,
   LayoutDashboard,
   LogOut,
+  MessageCircle,
   Package,
   RotateCcw,
   ScanLine,
   Settings,
-  TrendingUp,
   UserCog,
 } from "lucide-react";
 import { useEffect } from "react";
@@ -37,7 +37,6 @@ const nav = [
   { to: "/dashboard/defect", label: "Defect", icon: CircleOff },
   { to: "/dashboard/retur", label: "Retur", icon: RotateCcw },
   { to: "/dashboard/laporan", label: "Laporan", icon: FileBarChart2 },
-  { to: "/dashboard/tren", label: "Tren", icon: TrendingUp },
 ];
 export default function AppShell() {
   const { user, signOut } = useAuth();
@@ -167,6 +166,17 @@ export default function AppShell() {
               )}
             </NavLink>
           ))}
+          {/* Chat antar karyawan — buka panel kiri lewat event */}
+          <button
+            type="button"
+            onClick={() =>
+              window.dispatchEvent(new CustomEvent("azane:toggle-chat"))
+            }
+            className="flex flex-col items-center gap-1 py-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <MessageCircle className="size-5" />
+            Chat
+          </button>
         </div>
       </nav>
 

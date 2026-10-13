@@ -262,3 +262,38 @@ export const heartbeat = mutation({
     return { ok: true as const };
   },
 });
+
+/**
+ * Hapus SELURUH riwayat chat (semua pesan, semua orang).
+ * Hanya atasan (supervisor) yang boleh — tidak bisa dibatalkan.
+ */
+export const clearHistory = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const currentId = await requireActiveUser(ctx);
+    const me = await ctx.db.get(currentId);
+    if (me?.warehouseRole !== "supervisor") {
+      throw new Error("Hanya atasan yang dapat menghapus seluruh riwayat chat.");
+    }
+    const all = await ctx.db.query("chatMessages").collect();
+    for (const m of all) {
+      await ctx.db.delete(m._id);
+    }
+    return { deleted: all.length };
+  },
+});
+
+/** Hapus pesan sendiri — hanya penulisnya yang boleh. */
+export const deleteMessage = mutation({
+  args: { messageId: v.id("chatMessages") },
+  handler: async (ctx, { messageId }) => {
+    const currentId = await requireActiveUser(ctx);
+    const msg = await ctx.db.get(messageId);
+    if (!msg) throw new Error("Pesan tidak ditemukan.");
+    if (String(msg.authorId) !== String(currentId)) {
+      throw new Error("Hanya pesan Anda sendiri yang bisa dihapus.");
+    }
+    await ctx.db.delete(messageId);
+    return { ok: true as const };
+  },
+});

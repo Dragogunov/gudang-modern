@@ -49,6 +49,7 @@ import {
 import { useMemo, useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { PeriodFilter } from "@/components/PeriodFilter";
+import TrenTab from "./Tren";
 import { Link } from "react-router";
 import { toast } from "sonner";
 
@@ -73,7 +74,7 @@ export default function Laporan() {
   const isSupervisor = user?.warehouseRole === "supervisor";
   const [rangeKey, setRangeKey] = useState<string>("7");
   const [tab, setTab] = useState<
-    "laporan" | "analitik" | "harga" | "defect"
+    "laporan" | "analitik" | "harga" | "defect" | "tren"
   >("laporan");
 
   // Rentang dari key filter (preset hari / bulan ini / bulan tertentu /
@@ -172,36 +173,10 @@ export default function Laporan() {
   }
 
   if (!isSupervisor) {
-    return (
-      <div className="flex flex-col gap-5">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
-            Laporan
-          </h1>
-        </div>
-        <Card className="rounded-2xl border-border/70 card-soft">
-          <CardContent className="flex flex-col items-center gap-3 p-10 text-center">
-            <div className="flex size-12 items-center justify-center rounded-full bg-muted">
-              <Lock className="size-5 text-muted-foreground" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold">
-                Khusus atasan (supervisor)
-              </p>
-              <p className="mt-1 max-w-sm text-sm text-muted-foreground">
-                Laporan dan analitik hanya untuk atasan. Buka menu profil di
-                kanan atas untuk mengganti peran.
-              </p>
-            </div>
-            <Link to="/dashboard">
-              <Button size="sm" variant="outline">
-                Kembali ke Beranda
-              </Button>
-            </Link>
-          </CardContent>
-        </Card>
-      </div>
-    );
+    // Pegawai melihat halaman Laporan versi terbatas: hanya tab Tren
+    // (rekap tren & per-series). Tab laporan/analitik/harga/defect tetap
+    // khusus atasan.
+    return <TrenTab rangeKey={"7"} />;
   }
 
   return (
@@ -222,7 +197,9 @@ export default function Laporan() {
         <Tabs
           value={tab}
           onValueChange={(v) =>
-            setTab(v as "laporan" | "analitik" | "harga" | "defect")
+            setTab(
+              v as "laporan" | "analitik" | "harga" | "defect" | "tren",
+            )
           }
         >
           <TabsList className="h-10 w-full sm:w-auto">
@@ -242,6 +219,10 @@ export default function Laporan() {
               <CircleOff className="size-4" />
               Defect
             </TabsTrigger>
+            <TabsTrigger value="tren" className="flex-1 gap-1.5 sm:flex-none">
+              <TrendingUp className="size-4" />
+              Tren
+            </TabsTrigger>
           </TabsList>
         </Tabs>
       </div>
@@ -257,7 +238,9 @@ export default function Laporan() {
         </p>
       </div>
 
-      {tab === "harga" ? (
+      {tab === "tren" ? (
+        <TrenTab rangeKey={rangeKey} />
+      ) : tab === "harga" ? (
         <PricingView />
       ) : tab === "defect" ? (
         <DefectView rangeKey={rangeKey} onRangeChange={setRangeKey} />

@@ -194,6 +194,21 @@ const schema = defineSchema(
       archived: v.optional(v.boolean()),
     }),
 
+    // Chat antar karyawan: pesan satu ruangan (group chat gudang).
+    chatMessages: defineTable({
+      authorId: v.id("users"),
+      body: v.string(),
+      mentions: v.optional(v.array(v.id("users"))), // id user di-tag (@Nama)
+      createdAt: v.number(),
+    }).index("by_created", ["createdAt"]),
+
+    // Presence karyawan untuk indikator online di chat.
+    chatPresence: defineTable({
+      userId: v.id("users"),
+      lastActive: v.number(),
+      lastRead: v.optional(v.number()), // waktu terakhir buka chat
+    }).index("by_user", ["userId"]),
+
     // Stock opname: perbandingan stok sistem vs fisik
     stockOpnames: defineTable({
       productId: v.id("products"),

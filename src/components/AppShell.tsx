@@ -2,6 +2,7 @@ import { api } from "@/convex/_generated/api";
 import { useAuth } from "@/hooks/use-auth";
 import { Logo } from "@/components/Logo";
 import { LiveClock } from "@/components/LiveClock";
+import ChatSidebar from "@/components/ChatSidebar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -60,6 +61,9 @@ export default function AppShell() {
 
   return (
     <div className="flex min-h-screen flex-col bg-background">
+      {/* Chat antar karyawan — panel kiri yang bisa dibuka/tutup */}
+      <ChatSidebar />
+
       {/* Top bar */}
       <header className="sticky top-0 z-40 border-b border-border/70 bg-background/85 backdrop-blur-md">
         <div className="mx-auto flex h-14 w-full max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">

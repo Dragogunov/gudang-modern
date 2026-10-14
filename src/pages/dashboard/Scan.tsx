@@ -30,6 +30,43 @@ import { formatRupiah, localDateKey, productLabel } from "@/lib/warehouse";
 
 const REGION_ID = "warehouse-scanner-region";
 
+// AudioContext dipakai ulang antar scan (iOS/Android butuh resume setelah
+// lock screen; membuat baru tiap beep juga boros).
+let scanAudioCtx: AudioContext | null = null;
+
+/**
+ * Bunyi "beep" pendek saat QR/barcode berhasil terbaca, memakai Web Audio API
+ * (tanpa file audio, langsung tertiup speaker device). Diabaikan bila browser
+ * tidak mendukung atau belum ada interaksi pengguna.
+ */
+function playScanBeep() {
+  try {
+    const Ctx =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!Ctx) return;
+    if (!scanAudioCtx) scanAudioCtx = new Ctx();
+    const ctx = scanAudioCtx;
+    if (ctx.state === "suspended") void ctx.resume();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(1318, ctx.currentTime + 0.09);
+    // Envelope cepat: naik lalu meluruh, supaya terdengar seperti beep scanner.
+    gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.2, ctx.currentTime + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.22);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.24);
+  } catch {
+    /* audio tidak tersedia — scan tetap berjalan tanpa suara */
+  }
+}
+
 /**
  * Parse satu baris hasil scan menjadi kode + qty opsional.
  * Format yang didukung:
@@ -364,6 +401,7 @@ export default function Scan() {
           const last = lastScanRef.current;
           if (last.code === decoded && now - last.at < 2000) return;
           lastScanRef.current = { code: decoded, at: now };
+          playScanBeep();
           // QR berisi beberapa kode produk (disertai qty) plus info
           // Platform & Ekspedisi dari resi baru, dipisah baris/koma/
           // titik-koma. Contoh: "Platform: Shopee\nEkspedisi: JNE\nAZN-001 x3".

@@ -709,6 +709,11 @@ type Analytics = {
   prevOutQty: number;
   avgQtyPerTxn: number;
   outHpp: number;
+  aov: {
+    stock: { qty: number; hppTotal: number; avgHpp: number; avgPrice: number };
+    out: { qty: number; hppTotal: number; avgHpp: number; avgPrice: number };
+    in: { qty: number; hppTotal: number; avgHpp: number; avgPrice: number };
+  };
   returnCount?: number;
   returnQty?: number;
   returnInCount?: number;
@@ -902,6 +907,59 @@ function AnalyticsView({ rangeKey }: { rangeKey: string }) {
               </div>
             </CardContent>
           </Card>
+        </div>
+      </section>
+
+      {/* ===== 1b. KPI AOV (rata-rata nilai per unit) ===== */}
+      <section className="flex flex-col gap-3">
+        <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground">
+          AOV — Rata-rata Nilai per Unit
+        </h2>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <MiniStat
+            icon={<Coins className="size-4.5" />}
+            label="AOV HPP · Stok Gudang"
+            value={formatRupiahShort(
+              a.aov.stock.hppTotal === 0
+                ? 0
+                : a.aov.stock.hppTotal / Math.max(a.aov.stock.qty, 1),
+            )}
+            sub={`${a.aov.stock.qty} unit tersedia`}
+          />
+          <MiniStat
+            icon={<Tag className="size-4.5" />}
+            label="AOV Harga Jual · Stok Gudang"
+            value={formatRupiahShort(a.aov.stock.avgPrice)}
+            sub="harga katalog / unit"
+          />
+          <MiniStat
+            icon={<Percent className="size-4.5" />}
+            label="Margin · Stok Gudang"
+            value={
+              a.aov.stock.avgPrice > 0
+                ? `${(((a.aov.stock.avgPrice - a.aov.stock.avgHpp) / a.aov.stock.avgPrice) * 100).toFixed(1)}%`
+                : "—"
+            }
+            sub={(a.aov.stock.avgPrice ?? 0) - (a.aov.stock.avgHpp ?? 0) > 0 ? "proyeksi margin/unit" : "isi HPP & harga jual"}
+          />
+          <MiniStat
+            icon={<ArrowUpRight className="size-4.5" />}
+            label={`AOV HPP · Barang Keluar ${keluarLabel}`}
+            value={formatRupiahShort(a.aov.out.avgHpp)}
+            sub={`${a.aov.out.qty} unit keluar · total ${formatRupiahShort(a.aov.out.hppTotal)}`}
+          />
+          <MiniStat
+            icon={<ArrowUpRight className="size-4.5" />}
+            label={`AOV Harga Jual · Barang Keluar ${keluarLabel}`}
+            value={formatRupiahShort(a.aov.out.avgPrice)}
+            sub="harga katalog / unit keluar"
+          />
+          <MiniStat
+            icon={<ArrowDownLeft className="size-4.5" />}
+            label={`AOV HPP · Barang Masuk ${keluarLabel}`}
+            value={formatRupiahShort(a.aov.in.avgHpp)}
+            sub={`${a.aov.in.qty} unit masuk · total ${formatRupiahShort(a.aov.in.hppTotal)}`}
+          />
         </div>
       </section>
 

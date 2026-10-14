@@ -1028,6 +1028,56 @@ export const getAnalytics = query({
     const avgQtyPerTxn = period.length > 0 ? outQty / period.length : 0;
     const outHpp = period.reduce((s, m) => s + (m.totalHpp ?? 0), 0);
 
+    /* ---------- KPI AOV: rata-rata (nilai/order · AOV HPP & Harga Jual) ----------
+     * Tiga kelompok KPI rata-rata nilai per unit:
+     *   1. Stok gudang sa'at ini  → HPP dari batch FIFO, harga jual dari katalog.
+     *   2. Barang keluar periode → HPP dari alokasi FIFO (totalHpp), harga jual
+     *      memakai harga katalog produk saat ini.
+     *   3. Barang masuk periode  → HPP dari unitCost batch masuk, harga jual
+     *      harga katalog produk saat ini.
+     */
+    const stockQty = stockHealth.reduce((s, x) => s + x.stock, 0);
+    const outRevenue = period.reduce(
+      (s, m) =>
+        s + (productInfo.get(m.productId)?.sellingPrice ?? 0) * m.quantity,
+      0,
+    );
+    const inRowsAov = allMovements.filter(
+      (m) =>
+        m.movedAt >= periodStart && m.movedAt < periodEnd && m.type === "in",
+    );
+    const inQtyAov = inRowsAov.reduce((s, m) => s + m.quantity, 0);
+    const inHpp = inRowsAov.reduce(
+      (s, m) => s + (m.unitCost ?? 0) * m.quantity,
+      0,
+    );
+    const inRevenue = inRowsAov.reduce(
+      (s, m) =>
+        s + (productInfo.get(m.productId)?.sellingPrice ?? 0) * m.quantity,
+      0,
+    );
+    const aov = {
+      stock: {
+        qty: stockQty,
+        hppTotal: totalValue,
+        avgHpp: stockQty > 0 ? totalValue / stockQty : 0,
+        avgPrice:
+          stockQty > 0 ? pricingSummary.potentialRevenue / stockQty : 0,
+      },
+      out: {
+        qty: outQty,
+        hppTotal: outHpp,
+        avgHpp: outQty > 0 ? outHpp / outQty : 0,
+        avgPrice: outQty > 0 ? outRevenue / outQty : 0,
+      },
+      in: {
+        qty: inQtyAov,
+        hppTotal: inHpp,
+        avgHpp: inQtyAov > 0 ? inHpp / inQtyAov : 0,
+        avgPrice: inQtyAov > 0 ? inRevenue / inQtyAov : 0,
+      },
+    };
+
     /* ---------- 3. Operasional ---------- */
     const staffMap = new Map<string, { scans: number; qty: number }>();
     const hourMap = new Map<number, number>();
@@ -1137,6 +1187,7 @@ export const getAnalytics = query({
       prevOutQty,
       avgQtyPerTxn,
       outHpp,
+      aov,
       returnCount,
       returnQty,
       returnInCount: returnInRows.length,

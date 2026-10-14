@@ -30,13 +30,13 @@ import { Link, NavLink, Outlet, useNavigate } from "react-router";
 import { toast } from "sonner";
 
 const nav = [
-  { to: "/dashboard", label: "Beranda", icon: LayoutDashboard, end: true },
-  { to: "/dashboard/scan", label: "Scan", icon: ScanLine },
-  { to: "/dashboard/stok", label: "Stok", icon: Package },
-  { to: "/dashboard/stocklist", label: "Stock List", icon: Package },
-  { to: "/dashboard/defect", label: "Defect", icon: CircleOff },
-  { to: "/dashboard/retur", label: "Retur", icon: RotateCcw },
-  { to: "/dashboard/laporan", label: "Laporan", icon: FileBarChart2 },
+  { to: "/dashboard", label: "Beranda", short: "Beranda", icon: LayoutDashboard, end: true },
+  { to: "/dashboard/scan", label: "Scan", short: "Scan", icon: ScanLine },
+  { to: "/dashboard/stok", label: "Stok", short: "Stok", icon: Package },
+  { to: "/dashboard/stocklist", label: "Stock List", short: "List", icon: Package },
+  { to: "/dashboard/defect", label: "Defect", short: "Defect", icon: CircleOff },
+  { to: "/dashboard/retur", label: "Retur", short: "Retur", icon: RotateCcw },
+  { to: "/dashboard/laporan", label: "Laporan", short: "Laporan", icon: FileBarChart2 },
 ];
 export default function AppShell() {
   const { user, signOut } = useAuth();
@@ -153,15 +153,26 @@ export default function AppShell() {
               to={item.to}
               end={item.end}
               className={({ isActive }) =>
-                `flex flex-col items-center gap-1 py-2.5 text-[11px] font-medium transition-colors ${
-                  isActive ? "text-primary" : "text-muted-foreground"
+                `flex min-w-0 flex-col items-center gap-0.5 py-2 text-[10px] font-medium leading-none transition-colors ${
+                  isActive
+                    ? "text-primary"
+                    : "text-muted-foreground"
                 }`
               }
             >
               {({ isActive }) => (
                 <>
-                  <item.icon className="size-5" />
-                  {item.label}
+                  <span
+                    className={
+                      "flex size-8 items-center justify-center rounded-lg transition-colors " +
+                      (isActive
+                        ? "bg-primary/10 text-primary"
+                        : "text-muted-foreground")
+                    }
+                  >
+                    <item.icon className="size-5" />
+                  </span>
+                  {item.short}
                 </>
               )}
             </NavLink>
@@ -172,9 +183,11 @@ export default function AppShell() {
             onClick={() =>
               window.dispatchEvent(new CustomEvent("azane:toggle-chat"))
             }
-            className="flex flex-col items-center gap-1 py-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+            className="flex min-w-0 flex-col items-center gap-0.5 py-2 text-[10px] font-medium leading-none text-muted-foreground transition-colors hover:text-foreground"
           >
-            <MessageCircle className="size-5" />
+            <span className="flex size-8 items-center justify-center rounded-lg">
+              <MessageCircle className="size-5" />
+            </span>
             Chat
           </button>
         </div>

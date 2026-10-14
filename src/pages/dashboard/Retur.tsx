@@ -195,10 +195,12 @@ export default function Retur() {
         <TabsList className="h-10 w-full sm:w-auto">
           <TabsTrigger value="catat" className="flex-1 gap-1.5 sm:flex-none">
             <RotateCcw className="size-4" />
-            Catat Retur
+            <span className="sm:hidden">Catat</span>
+            <span className="hidden sm:inline">Catat Retur</span>
           </TabsTrigger>
           <TabsTrigger value="riwayat" className="flex-1 gap-1.5 sm:flex-none">
-            Riwayat Retur
+            <span className="sm:hidden">Riwayat</span>
+            <span className="hidden sm:inline">Riwayat Retur</span>
             {returnRows.length > 0 && (
               <Badge variant="secondary" className="ml-1">
                 {returnRows.length}

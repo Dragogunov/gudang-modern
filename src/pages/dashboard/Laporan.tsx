@@ -194,37 +194,39 @@ export default function Laporan() {
             Rekap aktivitas gudang dan KPI operasional.
           </p>
         </div>
-        <Tabs
-          value={tab}
-          onValueChange={(v) =>
-            setTab(
-              v as "laporan" | "analitik" | "harga" | "defect" | "tren",
-            )
-          }
-        >
-          <TabsList className="h-10 w-full sm:w-auto">
-            <TabsTrigger value="laporan" className="flex-1 gap-1.5 sm:flex-none">
-              <FileBarChart2 className="size-4" />
-              Laporan
-            </TabsTrigger>
-            <TabsTrigger value="analitik" className="flex-1 gap-1.5 sm:flex-none">
-              <Layers className="size-4" />
-              Analitik
-            </TabsTrigger>
-            <TabsTrigger value="harga" className="flex-1 gap-1.5 sm:flex-none">
-              <Coins className="size-4" />
-              Harga Jual
-            </TabsTrigger>
-            <TabsTrigger value="defect" className="flex-1 gap-1.5 sm:flex-none">
-              <CircleOff className="size-4" />
-              Defect
-            </TabsTrigger>
-            <TabsTrigger value="tren" className="flex-1 gap-1.5 sm:flex-none">
-              <TrendingUp className="size-4" />
-              Tren
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
+      {/* Tab: scroll horizontal di HP (tidak dipaksa kecil), rapi di desktop */}
+      <Tabs
+        value={tab}
+        onValueChange={(v) =>
+          setTab(
+            v as "laporan" | "analitik" | "harga" | "defect" | "tren",
+          )
+        }
+      >
+        <TabsList className="h-10 w-full max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:w-auto sm:overflow-visible">
+          <TabsTrigger value="laporan" className="flex-none gap-1.5 px-3">
+            <FileBarChart2 className="size-4" />
+            Laporan
+          </TabsTrigger>
+          <TabsTrigger value="analitik" className="flex-none gap-1.5 px-3">
+            <Layers className="size-4" />
+            Analitik
+          </TabsTrigger>
+          <TabsTrigger value="harga" className="flex-none gap-1.5 px-3">
+            <Coins className="size-4" />
+            <span className="sm:hidden">Harga</span>
+            <span className="hidden sm:inline">Harga Jual</span>
+          </TabsTrigger>
+          <TabsTrigger value="defect" className="flex-none gap-1.5 px-3">
+            <CircleOff className="size-4" />
+            Defect
+          </TabsTrigger>
+          <TabsTrigger value="tren" className="flex-none gap-1.5 px-3">
+            <TrendingUp className="size-4" />
+            Tren
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
       </div>
 
       {/* Filter periode + ekspor */}

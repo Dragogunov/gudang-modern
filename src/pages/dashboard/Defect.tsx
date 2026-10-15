@@ -16,6 +16,11 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PeriodFilter } from "@/components/PeriodFilter";
+import { ImageUpload } from "@/components/ImageUpload";
+import {
+  DefectLabelSheet,
+  type DefectLabelData,
+} from "@/components/DefectLabelSheet";
 import {
   formatDateTime,
   formatRupiah,
@@ -28,13 +33,18 @@ import { useMutation, useQuery } from "convex/react";
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  Camera,
+  ChevronRight,
   CircleOff,
   Layers,
   Loader2,
   Plus,
+  QrCode,
+  Save,
   Search,
   Tag,
   Trash2,
+  X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -80,6 +90,8 @@ export default function Defect() {
   const [inTarget, setInTarget] = useState<DefectProduct | null>(null);
   const [outTarget, setOutTarget] = useState<DefectProduct | null>(null);
   const [priceTarget, setPriceTarget] = useState<DefectProduct | null>(null);
+  // Detail batch defect per produk (foto, severity, keterangan, QR).
+  const [detailProductId, setDetailProductId] = useState<Id<"products"> | null>(null);
 
   const products = useQuery(api.warehouse.listProducts, {});
   const defectStock = useQuery(api.warehouse.listDefectStock, {});
@@ -308,7 +320,17 @@ export default function Defect() {
                       <Button
                         size="sm"
                         variant="ghost"
-                        className="ml-auto h-8 gap-1.5 px-2 text-xs text-muted-foreground"
+                        className="h-8 gap-1.5 px-2 text-xs text-muted-foreground"
+                        onClick={() => setDetailProductId(p.productId as Id<"products">)}
+                      >
+                        <QrCode className="size-3.5" />
+                        Detail Defect
+                        <ChevronRight className="size-3" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 gap-1.5 px-2 text-xs text-muted-foreground"
                         onClick={() => setPriceTarget(p)}
                       >
                         <Tag className="size-3.5" />
@@ -336,6 +358,10 @@ export default function Defect() {
       <DefectPriceDialog
         target={priceTarget}
         onClose={() => setPriceTarget(null)}
+      />
+      <DefectBatchDetailDialog
+        productId={detailProductId}
+        onClose={() => setDetailProductId(null)}
       />
     </div>
   );
@@ -571,6 +597,14 @@ function DefectInDialog({
   const [origin, setOrigin] = useState<"manual" | "opname">("manual");
   const [reference, setReference] = useState("");
   const [note, setNote] = useState("");
+  const [keterangan, setKeterangan] = useState("");
+  const [severity, setSeverity] = useState<"minor" | "major" | "">("");
+  // Maks 3 slot foto bagian yang terkena defect (upload ke Convex storage).
+  const [photoIds, setPhotoIds] = useState<Array<Id<"_storage"> | null>>([
+    null,
+    null,
+    null,
+  ]);
   const [saving, setSaving] = useState(false);
 
   const [lastKey, setLastKey] = useState<string | null>(null);
@@ -581,6 +615,9 @@ function DefectInDialog({
     setUnitCost("");
     setReference("");
     setNote("");
+    setKeterangan("");
+    setSeverity("");
+    setPhotoIds([null, null, null]);
   }
   if (!target && lastKey !== null) setLastKey(null);
 
@@ -604,6 +641,12 @@ function DefectInDialog({
         origin,
         reference: reference || undefined,
         note: note || undefined,
+        keterangan: keterangan || undefined,
+        ...(severity ? { severity } : {}),
+        photos:
+          photoIds.some(Boolean)
+            ? (photoIds.filter(Boolean) as Id<"_storage">[])
+            : undefined,
       });
       toast.success(`${n} unit masuk ke stok defect.`);
       onClose();
@@ -695,6 +738,52 @@ function DefectInDialog({
               onChange={(e) => setNote(e.target.value)}
               placeholder="mis. jahitan robek, kemasan penyok"
             />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="def-in-severity">Tingkat kerusakan</Label>
+            <select
+              id="def-in-severity"
+              value={severity}
+              onChange={(e) => setSeverity(e.target.value as "minor" | "major" | "")}
+              className="h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none"
+            >
+              <option value="">— belum diset —</option>
+              <option value="minor">Minor (cacat ringan)</option>
+              <option value="major">Major (cacat berat)</option>
+            </select>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="def-in-ket">Keterangan defect</Label>
+            <Input
+              id="def-in-ket"
+              value={keterangan}
+              onChange={(e) => setKeterangan(e.target.value)}
+              placeholder="mis. retakan di bagian samping baju"
+            />
+            <p className="text-[11px] text-muted-foreground">
+              Tampil di stiker QR & detail batch — masih bisa diubah kapan
+              saja.
+            </p>
+          </div>
+          <div className="grid gap-1.5">
+            <Label>Foto bagian yang defect (maks 3)</Label>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-1">
+              {photoIds.map((slotId, i) => (
+                <ImageUpload
+                  key={`${lastKey}-slot-${i}`}
+                  label={`Foto ${i + 1}`}
+                  onUploaded={(storageId) =>
+                    setPhotoIds((prev) =>
+                      prev.map((v, j) => (j === i ? storageId : v)),
+                    )
+                  }
+                  onCleared={() =>
+                    setPhotoIds((prev) => prev.map((v, j) => (j === i ? null : v)))
+                  }
+                  className="size-20"
+                />
+              ))}
+            </div>
           </div>
         </div>
         <DialogFooter>
@@ -921,5 +1010,264 @@ function DefectPriceDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/* ------------------- Dialog detail batch defect ------------------- */
+
+type DefectBatchRowData = {
+  batchId: Id<"defectBatches">;
+  quantity: number;
+  initialQuantity: number;
+  unitCost?: number;
+  receivedAt: number;
+  dayKey: string;
+  source?: string;
+  note?: string;
+  keterangan?: string;
+  severity?: "minor" | "major";
+  photoUrls: string[];
+};
+
+type DefectBatchInfo = {
+  productId: Id<"products">;
+  code: string;
+  name: string;
+  unit: string;
+  defectStock: number;
+  batches: DefectBatchRowData[];
+};
+
+/**
+ * Detail batch defect satu produk: foto bagian defect + tingkat (minor/
+ * major) + keterangan (bisa diubah) + tombol cetak stiker QR defect.
+ */
+function DefectBatchDetailDialog({
+  productId,
+  onClose,
+}: {
+  productId: Id<"products"> | null;
+  onClose: () => void;
+}) {
+  const data = useQuery(
+    api.warehouse.getDefectBatches,
+    productId ? { productId } : "skip",
+  ) as DefectBatchInfo | null | undefined;
+  const updateInfo = useMutation(api.warehouse.updateDefectBatchInfo);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [keterangan, setKeterangan] = useState("");
+  const [severity, setSeverity] = useState<"minor" | "major" | "">("");
+  const [saving, setSaving] = useState(false);
+  const [labelBatch, setLabelBatch] = useState<DefectBatchRowData | null>(null);
+
+  const startEdit = (b: DefectBatchRowData) => {
+    setEditingId(b.batchId);
+    setKeterangan(b.keterangan ?? "");
+    setSeverity(b.severity ?? "");
+  };
+
+  const saveEdit = async (b: DefectBatchRowData) => {
+    setSaving(true);
+    try {
+      await updateInfo({
+        batchId: b.batchId,
+        keterangan,
+        ...(severity ? { severity } : { clearSeverity: true }),
+      });
+      toast.success("Keterangan defect tersimpan.");
+      setEditingId(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menyimpan.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Data untuk sheet stiker: kode & nama produk dari query.
+  const labelData: DefectLabelData | null =
+    labelBatch && data
+      ? {
+          batchId: labelBatch.batchId,
+          code: data.code,
+          name: data.name,
+          unit: data.unit,
+          receivedAt: labelBatch.receivedAt,
+          quantity: labelBatch.quantity,
+          keterangan: labelBatch.keterangan,
+          severity: labelBatch.severity,
+          photoUrls: labelBatch.photoUrls,
+        }
+      : null;
+
+  return (
+    <>
+      <Dialog
+        open={productId !== null}
+        onOpenChange={(o) => !o && onClose()}
+      >
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <CircleOff className="size-4 text-amber-600" />
+              Detail Batch Defect
+            </DialogTitle>
+            <DialogDescription>
+              {data
+                ? `${data.name} · stok defect ${data.defectStock} ${data.unit}`
+                : ""}
+            </DialogDescription>
+          </DialogHeader>
+          {data === undefined ? (
+            <div className="flex flex-col gap-2">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <Skeleton key={i} className="h-16 rounded-xl" />
+              ))}
+            </div>
+          ) : !data || data.batches.length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">
+              Belum ada batch defect.
+            </p>
+          ) : (
+            <div className="flex flex-col divide-y divide-border/60">
+              {data.batches.map((b) => {
+                // Narrowing TS hilang di dalam closure — aman: cabang ini
+                // dijalankan hanya saat data sudah DefectBatchInfo.
+                const dr = data as DefectBatchInfo;
+                const selesai = b.quantity <= 0;
+                return (
+                  <div key={b.batchId} className="py-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-semibold">
+                        {b.quantity > 0
+                          ? `${b.quantity} ${dr.unit} sisa`
+                          : "habis"}
+                        <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                          dari {b.initialQuantity} · masuk {b.dayKey}
+                          {b.unitCost
+                            ? ` · HPP ${formatRupiah(b.unitCost)}`
+                            : ""}
+                          {b.source
+                            ? ` · ${ORIGIN_LABEL[b.source] ?? b.source}`
+                            : ""}
+                        </span>
+                      </p>
+                      {b.severity === "major" && (
+                        <Badge className="bg-rose-500/10 text-rose-700 hover:bg-rose-500/10 dark:text-rose-400">
+                          MAJOR
+                        </Badge>
+                      )}
+                      {b.severity === "minor" && (
+                        <Badge className="bg-amber-500/10 text-amber-700 hover:bg-amber-500/10 dark:text-amber-400">
+                          MINOR
+                        </Badge>
+                      )}
+                      {!selesai && (
+                        <div className="ml-auto flex gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 gap-1 px-2 text-xs text-muted-foreground"
+                            onClick={() => startEdit(b)}
+                          >
+                            <Tag className="size-3" />
+                            Atur
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 gap-1 px-2 text-xs"
+                            onClick={() => setLabelBatch(b)}
+                          >
+                            <QrCode className="size-3" />
+                            QR Defect
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                    {editingId === b.batchId ? (
+                      <div className="mt-2 grid gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-2.5">
+                        <Input
+                          value={keterangan}
+                          onChange={(e) => setKeterangan(e.target.value)}
+                          placeholder="Keterangan defect, mis. robek di sisi kanan"
+                          className="h-9 text-sm"
+                        />
+                        <div className="flex items-center gap-2">
+                          <select
+                            value={severity}
+                            onChange={(e) =>
+                              setSeverity(
+                                e.target.value as "minor" | "major" | "",
+                              )
+                            }
+                            className="h-9 flex-1 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none"
+                          >
+                            <option value="">— tidak diset —</option>
+                            <option value="minor">Minor</option>
+                            <option value="major">Major</option>
+                          </select>
+                          <Button
+                            size="sm"
+                            onClick={() => saveEdit(b)}
+                            disabled={saving}
+                            className="gap-1.5"
+                          >
+                            {saving ? (
+                              <Loader2 className="size-3.5 animate-spin" />
+                            ) : (
+                              <Save className="size-3.5" />
+                            )}
+                            Simpan
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setEditingId(null)}
+                          >
+                            Batal
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      b.keterangan && (
+                        <p className="mt-1 text-xs text-foreground/80">
+                          {b.keterangan}
+                        </p>
+                      )
+                    )}
+                    {b.photoUrls.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {b.photoUrls.map((u) => (
+                          <a
+                            key={u}
+                            href={u}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="shrink-0"
+                          >
+                            <img
+                              src={u}
+                              alt="Foto bagian defect"
+                              className="size-16 rounded-lg border border-border/70 object-cover transition-transform hover:scale-105"
+                            />
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+      {labelData && (
+        <DefectLabelSheet
+          batch={labelData}
+          onClose={() => setLabelBatch(null)}
+        />
+      )}
+    </>
   );
 }

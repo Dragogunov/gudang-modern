@@ -9,7 +9,9 @@ import { useMutation, useQuery } from "convex/react";
 import { Html5Qrcode } from "html5-qrcode";
 import {
   AlertTriangle,
+  ArrowUpRight,
   CheckCircle2,
+  CircleOff,
   Keyboard,
   Layers,
   Loader2,
@@ -26,7 +28,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { formatRupiah, localDateKey, productLabel } from "@/lib/warehouse";
+import { formatRupiah, formatRupiahShort, localDateKey, productLabel } from "@/lib/warehouse";
 
 const REGION_ID = "warehouse-scanner-region";
 
@@ -146,6 +148,24 @@ function labelKind(label: string): "platform" | "expedition" | null {
  *   Kanal - TikTok Shop     ·  Kurir: SiCepat
  *   Platform: Shopee | Ekspedisi: JNE | AZN-001 x3   (satu baris)
  */
+/**
+ * Payload stiker QR khusus produk DEFECT: "DEF:KODE|2026-10-11".
+ * Mengembalikan null bila bukan payload defect (alur normal terus jalan).
+ */
+export function parseDefectPayload(
+  decoded: string,
+): { code: string; labelDate?: string } | null {
+  const t = decoded.trim();
+  const m = /^DEF:?([^|\n]+)\|?(\d{4}-\d{2}-\d{2})?$/i.exec(t);
+  if (!m) return null;
+  const code = m[1].trim().toUpperCase();
+  if (!code) return null;
+  return {
+    code,
+    ...(m[2] ? { labelDate: m[2] } : {}),
+  };
+}
+
 export function parseScanPayload(decoded: string): {
   entries: Array<{ code: string; qty?: number; labelDate?: string }>;
   platform?: string;
@@ -245,6 +265,11 @@ export default function Scan() {
 
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const lastScanRef = useRef<{ code: string; at: number }>({ code: "", at: 0 });
+  // Antrean QR khusus DEFECT — alur keluar stok defect terpisah dari
+  // keranjang barang normal.
+  const [defectQueue, setDefectQueue] = useState<
+    Array<{ key: string; code: string; labelDate?: string; qty: number }>
+  >([]);
 
   const stockOut = useMutation(api.warehouse.stockOut);
   const head = pendingQueue[0];
@@ -402,6 +427,32 @@ export default function Scan() {
           if (last.code === decoded && now - last.at < 2000) return;
           lastScanRef.current = { code: decoded, at: now };
           playScanBeep();
+
+          // QR khusus DEFECT → masuk antrean keluar stok defect (bukan
+          // keranjang barang normal).
+          const defect = parseDefectPayload(decoded);
+          if (defect) {
+            setDefectQueue((q) => {
+              const key = `${defect.code}|${defect.labelDate ?? ""}`;
+              const idx = q.findIndex((x) => x.key === key);
+              if (idx >= 0) {
+                const next = [...q];
+                next[idx] = { ...next[idx], qty: next[idx].qty + 1 };
+                return next;
+              }
+              return [
+                ...q,
+                {
+                  key,
+                  code: defect.code,
+                  ...(defect.labelDate ? { labelDate: defect.labelDate } : {}),
+                  qty: 1,
+                },
+              ];
+            });
+            toast.success("QR defect terbaca — siap keluar dari stok defect.");
+            return;
+          }
           // QR berisi beberapa kode produk (disertai qty) plus info
           // Platform & Ekspedisi dari resi baru, dipisah baris/koma/
           // titik-koma. Contoh: "Platform: Shopee\nEkspedisi: JNE\nAZN-001 x3".
@@ -447,6 +498,32 @@ export default function Scan() {
     e.preventDefault();
     const raw = manualCode.trim();
     if (!raw) return;
+    // Ketik payload defect manual juga didukung.
+    const defectManual = parseDefectPayload(raw);
+    if (defectManual) {
+      setDefectQueue((q) => {
+        const key = `${defectManual.code}|${defectManual.labelDate ?? ""}`;
+        const idx = q.findIndex((x) => x.key === key);
+        if (idx >= 0) {
+          const next = [...q];
+          next[idx] = { ...next[idx], qty: next[idx].qty + 1 };
+          return next;
+        }
+        return [
+          ...q,
+          {
+            key,
+            code: defectManual.code,
+            ...(defectManual.labelDate
+              ? { labelDate: defectManual.labelDate }
+              : {}),
+            qty: 1,
+          },
+        ];
+      });
+      setManualCode("");
+      return;
+    }
     const { entries, platform: qrPlatform, expedition: qrExpedition } =
       parseScanPayload(raw);
     if (qrPlatform) setPlatform(qrPlatform);
@@ -671,6 +748,19 @@ export default function Scan() {
           </form>
         </CardContent>
       </Card>
+
+      {/* Antrean keluar stok defect dari QR khusus */}
+      {defectQueue.length > 0 && (
+        <DefectScanQueue
+          items={defectQueue}
+          onDone={(key) =>
+            setDefectQueue((q) => q.filter((x) => x.key !== key))
+          }
+          onRemove={(key) =>
+            setDefectQueue((q) => q.filter((x) => x.key !== key))
+          }
+        />
+      )}
 
       {/* Success card */}
       {lastOut && (
@@ -994,6 +1084,267 @@ export default function Scan() {
           <PackageX className="size-3.5" />
           Kode yang tidak terdaftar akan ditolak dengan pesan — pastikan produk
           sudah dibuat di Pengaturan → Katalog.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/* =================================================================== */
+/* Alur scan QR khusus DEFECT: keluar stok defect (FIFO defect)          */
+/* =======================================================*/
+
+type DefectQueueItem = {
+  key: string;
+  code: string;
+  labelDate?: string;
+  qty: number;
+};
+
+type DefectScanTarget =
+  | { found: false }
+  | {
+      found: true;
+      productId: Id<"products">;
+      code: string;
+      productName: string;
+      unit: string;
+      defectStock: number;
+      defectSellingPrice?: number;
+      batch: {
+        batchId: Id<"defectBatches">;
+        quantity: number;
+        keterangan?: string;
+        severity?: "minor" | "major";
+        receivedAt: number;
+        photoUrls: string[];
+      } | null;
+    };
+
+function DefectScanQueue({
+  items,
+  onDone,
+  onRemove,
+}: {
+  items: DefectQueueItem[];
+  onDone: (key: string) => void;
+  onRemove: (key: string) => void;
+}) {
+  return (
+    <Card className="rounded-2xl border-rose-500/30 bg-rose-500/5 card-soft">
+      <CardContent className="p-4">
+        <div className="mb-3 flex items-center gap-2">
+          <div className="flex size-8 items-center justify-center rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400">
+            <CircleOff className="size-4.5" />
+          </div>
+          <div>
+            <p className="text-sm font-semibold">Keluar Stok Defect</p>
+            <p className="text-[11px] text-muted-foreground">
+              Dari stiker QR defect — konfirmasi per produk, FIFO defect
+              otomatis.
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-col gap-3">
+          {items.map((item) => (
+            <DefectScanRow
+              key={item.key}
+              item={item}
+              onDone={onDone}
+              onRemove={onRemove}
+            />
+          ))}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function DefectScanRow({
+  item,
+  onDone,
+  onRemove,
+}: {
+  item: DefectQueueItem;
+  onDone: (key: string) => void;
+  onRemove: (key: string) => void;
+}) {
+  const defectStockOut = useMutation(api.warehouse.defectStockOut);
+  const target = useQuery(api.warehouse.getDefectScanTarget, {
+    code: item.code,
+    ...(item.labelDate ? { labelDate: item.labelDate } : {}),
+  }) as DefectScanTarget | undefined;
+  const [qty, setQty] = useState(item.qty);
+  const [seenQty, setSeenQty] = useState(item.qty);
+  const [saving, setSaving] = useState(false);
+
+  // Scan ulang QR yang sama menambah qty di item antrean — sinkron ke
+  // input jumlah ketika qty antrean berubah.
+  if (item.qty !== seenQty) {
+    setSeenQty(item.qty);
+    setQty(item.qty);
+  }
+
+  const handleConfirm = async () => {
+    if (target === undefined || target.found !== true) return;
+    setSaving(true);
+    try {
+      const res = await defectStockOut({
+        productId: target.productId,
+        quantity: qty,
+        note: `Scan QR defect${item.labelDate ? ` batch ${item.labelDate}` : ""}`,
+      });
+      toast.success(
+        `${qty} ${target.unit} defect keluar · HPP ${formatRupiah(res.totalHpp)}` +
+          (res.revenue > 0
+            ? ` · omzet ${formatRupiahShort(res.revenue)}`
+            : ""),
+      );
+      onDone(item.key);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menyimpan.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (target === undefined) {
+    return (
+      <div className="flex items-center gap-3 rounded-xl border border-border/60 bg-card p-3">
+        <Loader2 className="size-4 animate-spin text-muted-foreground" />
+        <p className="text-sm text-muted-foreground">
+          Mencari {item.code} di katalog defect…
+        </p>
+      </div>
+    );
+  }
+
+  if (target.found === false) {
+    return (
+      <div className="flex items-center gap-3 rounded-xl border border-border/60 bg-card p-3">
+        <PackageX className="size-5 text-amber-600 dark:text-amber-400" />
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-medium">
+            Kode <span className="font-mono">{item.code}</span> tidak ditemukan
+            di katalog.
+          </p>
+        </div>
+        <Button
+          size="icon"
+          variant="ghost"
+          className="size-8 text-muted-foreground"
+          aria-label="Hapus"
+          onClick={() => onRemove(item.key)}
+        >
+          <X className="size-4" />
+        </Button>
+      </div>
+    );
+  }
+
+  const tooMuch = qty > target.defectStock;
+  return (
+    <div className="rounded-xl border border-border/60 bg-card p-3">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-semibold">{target.productName}</p>
+          <p className="text-xs text-muted-foreground">
+            <span className="font-mono">{target.code}</span> · stok defect{" "}
+            <span className="font-semibold text-foreground">
+              {target.defectStock} {target.unit}
+            </span>
+          </p>
+          {item.labelDate && (
+            <p className="text-[11px] text-muted-foreground">
+              Batch tanggal label: {item.labelDate}
+            </p>
+          )}
+        </div>
+        <Button
+          size="icon"
+          variant="ghost"
+          className="size-8 shrink-0 text-muted-foreground"
+          aria-label="Hapus dari antrean"
+          onClick={() => onRemove(item.key)}
+        >
+          <X className="size-4" />
+        </Button>
+      </div>
+
+      {/* Keterangan & tingkat defect dari batch target */}
+      {target.batch &&
+        (target.batch.severity || target.batch.keterangan) && (
+          <div className="mt-2 rounded-lg bg-rose-500/10 px-2.5 py-1.5 text-xs">
+            {target.batch.severity && (
+              <span
+                className={
+                  "font-semibold uppercase " +
+                  (target.batch.severity === "major"
+                    ? "text-rose-600 dark:text-rose-400"
+                    : "text-amber-600 dark:text-amber-400")
+                }
+              >
+                {target.batch.severity}
+              </span>
+            )}
+            {target.batch.keterangan && (
+              <span className="ml-1.5 text-foreground/80">
+                {target.batch.keterangan}
+              </span>
+            )}
+          </div>
+        )}
+      {target.batch && target.batch.photoUrls.length > 0 && (
+        <div className="mt-2 flex gap-1.5">
+          {target.batch.photoUrls.slice(0, 3).map((u) => (
+            <img
+              key={u}
+              src={u}
+              alt="Foto defect"
+              className="size-12 rounded-md border border-border/70 object-cover"
+            />
+          ))}
+        </div>
+      )}
+
+      <div className="mt-2.5 flex items-end gap-2">
+        <div className="grid gap-1">
+          <Label htmlFor={`dq-${item.key}`} className="text-[11px] text-muted-foreground">
+            Jumlah keluar
+          </Label>
+          <Input
+            id={`dq-${item.key}`}
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={target.defectStock}
+            value={qty}
+            onChange={(e) =>
+              setQty(
+                Math.max(1, Math.min(target.defectStock || 1, parseInt(e.target.value, 10) || 1)),
+              )
+            }
+            className="h-9 w-24"
+          />
+        </div>
+        <Button
+          className="h-9 flex-1 gap-1.5"
+          disabled={saving || tooMuch || target.defectStock <= 0}
+          onClick={() => void handleConfirm()}
+        >
+          {saving && <Loader2 className="size-4 animate-spin" />}
+          <ArrowUpRight className="size-4" />
+          Keluar ({qty})
+        </Button>
+      </div>
+      {target.defectStock <= 0 && (
+        <p className="mt-1.5 text-[11px] text-muted-foreground">
+          Stok defect kosong.
+        </p>
+      )}
+      {target.defectSellingPrice === undefined && target.defectStock > 0 && (
+        <p className="mt-1.5 text-[11px] text-muted-foreground">
+          Harga jual defect belum diatur — isi di tab Defect bila perlu.
         </p>
       )}
     </div>

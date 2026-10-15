@@ -360,6 +360,15 @@ export function batchLabelPayload(code: string, receivedAt: number): string {
 }
 
 /**
+ * Bentuk isi label QR batch DEFECT: "DEF:KODE|2026-10-11".
+ * Prefix "DEF:" membedakan dari QR barang normal agar alur Scan langsung
+ * mengarahkan ke transaksi keluar stok defect.
+ */
+export function defectLabelPayload(code: string, receivedAt: number): string {
+  return `DEF:${code.trim()}|${localDateKey(receivedAt)}`;
+}
+
+/**
  * Hasilkan data URL PNG qr label batch (utilitas untuk sheet cetak).
  */
 export async function makeBatchQrDataUrl(

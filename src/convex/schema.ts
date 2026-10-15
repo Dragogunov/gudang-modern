@@ -149,6 +149,16 @@ const schema = defineSchema(
       ), // asal barang defect
       receivedAt: v.number(),
       note: v.optional(v.string()),
+      // Keterangan defect (ditampilkan di stiker QR & detail batch) —
+      // bisa diubah kapan saja lewat updateDefectBatchInfo.
+      keterangan: v.optional(v.string()),
+      // Tingkat kerusakan: minor (cacat ringan, masih layak jual defect) /
+      // major (cacat berat).
+      severity: v.optional(
+        v.union(v.literal("minor"), v.literal("major")),
+      ),
+      // Foto bagian yang terkena defect (Convex storage ids, max 3).
+      photos: v.optional(v.array(v.id("_storage"))),
       createdBy: v.optional(v.id("users")),
     }).index("by_product", ["productId", "receivedAt"]),
 

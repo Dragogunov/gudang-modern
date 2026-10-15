@@ -2115,10 +2115,26 @@ export const defectStockIn = mutation({
     ),
     reference: v.optional(v.string()),
     note: v.optional(v.string()),
+    // Keterangan defect & tingkat kerusakan (ditampilkan di negi & stiker QR).
+    keterangan: v.optional(v.string()),
+    severity: v.optional(v.union(v.literal("minor"), v.literal("major"))),
+    // Foto bagian yang defect (dari Convex storage, maks 3).
+    photos: v.optional(v.array(v.id("_storage"))),
   },
   handler: async (
     ctx,
-    { productId, quantity, unitCost, receivedAt, origin, reference, note },
+    {
+      productId,
+      quantity,
+      unitCost,
+      receivedAt,
+      origin,
+      reference,
+      note,
+      keterangan,
+      severity,
+      photos,
+    },
   ) => {
     const userId = await requireActiveUser(ctx);
     if (!Number.isFinite(quantity) || quantity <= 0) {
@@ -2138,6 +2154,9 @@ export const defectStockIn = mutation({
       source: effOrigin,
       receivedAt: receivedAt ?? now,
       note: note?.trim() || undefined,
+      keterangan: keterangan?.trim() || undefined,
+      severity,
+      photos: photos && photos.length > 0 ? photos.slice(0, 3) : undefined,
       createdBy: userId,
     });
 
@@ -2316,6 +2335,151 @@ export const listDefectMovements = query({
         };
       }),
     );
+  },
+});
+
+/** Daftar batch defect satu produk (FIFO), lengkap foto & keterangan. */
+export const getDefectBatches = query({
+  args: { productId: v.id("products") },
+  handler: async (ctx, { productId }) => {
+    const product = await ctx.db.get(productId);
+    if (!product) return null;
+    const batches = (
+      await ctx.db
+        .query("defectBatches")
+        .withIndex("by_product", (q) => q.eq("productId", productId))
+        .collect()
+    ).sort((a, b) => a.receivedAt - b.receivedAt);
+    const dayKey = (ms: number) =>
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Jakarta",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(ms);
+    const rows = await Promise.all(
+      batches.map(async (b) => ({
+        batchId: b._id,
+        quantity: b.quantity,
+        initialQuantity: b.initialQuantity,
+        unitCost: b.unitCost,
+        receivedAt: b.receivedAt,
+        dayKey: dayKey(b.receivedAt),
+        source: b.source,
+        note: b.note,
+        keterangan: b.keterangan,
+        severity: b.severity,
+        photoUrls: await Promise.all(
+          (b.photos ?? []).map(async (sid) => await ctx.storage.getUrl(sid)),
+        ).then((urls) => urls.filter((u): u is string => Boolean(u))),
+      })),
+    );
+    return {
+      productId,
+      code: product.code,
+      name: [product.name, product.color, product.size]
+        .filter((x) => x && x !== "-")
+        .join(" · "),
+      unit: product.unit,
+      sellingPrice: product.sellingPrice,
+      defectSellingPrice: product.defectSellingPrice,
+      defectStock: batches.reduce((s, b) => s + b.quantity, 0),
+      batches: rows,
+    };
+  },
+});
+
+/**
+ * Ubah keterangan & tingkat defect suatu batch (tampil di detail & stiker
+ * QR). Keterangan kosong = hapus; severity tidak dikirim = tidak diubah.
+ */
+export const updateDefectBatchInfo = mutation({
+  args: {
+    batchId: v.id("defectBatches"),
+    keterangan: v.optional(v.string()),
+    severity: v.optional(v.union(v.literal("minor"), v.literal("major"))),
+    clearSeverity: v.optional(v.boolean()),
+  },
+  handler: async (ctx, { batchId, keterangan, severity, clearSeverity }) => {
+    await requireActiveUser(ctx);
+    const batch = await ctx.db.get(batchId);
+    if (!batch) throw new Error("Batch defect tidak ditemukan.");
+    await ctx.db.patch(batchId, {
+      ...(keterangan !== undefined
+        ? { keterangan: keterangan.trim() || undefined }
+        : {}),
+      ...(severity !== undefined ? { severity } : {}),
+      ...(clearSeverity ? { severity: undefined } : {}),
+    });
+    return { ok: true as const };
+  },
+});
+
+/**
+ * Target scan QR defect: cari produk + batch defect dari isi QR
+ * "DEF:ktobercode|YYYY-MM-DD". labelDate kosong = pakai batch FIFO tertua.
+ */
+export const getDefectScanTarget = query({
+  args: { code: v.string(), labelDate: v.optional(v.string()) },
+  handler: async (ctx, { code, labelDate }) => {
+    // Konvensi sama dengan getProductByCode: match persis setelah trim;
+    // fallback uppercase untuk stiker yang diketik manual huruf besar.
+    const trimmed = code.trim();
+    let product = await ctx.db
+      .query("products")
+      .withIndex("code", (q) => q.eq("code", trimmed))
+      .unique();
+    if (!product && trimmed.toUpperCase() !== trimmed) {
+      product = await ctx.db
+        .query("products")
+        .withIndex("code", (q) => q.eq("code", trimmed.toUpperCase()))
+        .unique();
+    }
+    if (!product) return { found: false as const };
+    const batches = (
+      await ctx.db
+        .query("defectBatches")
+        .withIndex("by_product", (q) => q.eq("productId", product._id))
+        .collect()
+    )
+      .filter((b) => b.quantity > 0)
+      .sort((a, b) => a.receivedAt - b.receivedAt);
+    const dayKey = (ms: number) =>
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Jakarta",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(ms);
+    const matched = labelDate
+      ? batches.find((b) => dayKey(b.receivedAt) === labelDate)
+      : batches[0];
+    const targetBatch = matched ?? batches[0];
+    return {
+      found: true as const,
+      productId: product._id,
+      code: product.code,
+      productName: [product.name, product.color, product.size]
+        .filter((x) => x && x !== "-")
+        .join(" · "),
+      unit: product.unit,
+      defectStock: batches.reduce((s, b) => s + b.quantity, 0),
+      defectSellingPrice: product.defectSellingPrice,
+      batch: targetBatch
+        ? {
+            batchId: targetBatch._id,
+            quantity: targetBatch.quantity,
+            keterangan: targetBatch.keterangan,
+            severity: targetBatch.severity,
+            receivedAt: targetBatch.receivedAt,
+            photoUrls: await Promise.all(
+              (targetBatch.photos ?? []).map(
+                async (sid) => await ctx.storage.getUrl(sid),
+              ),
+            ).then((urls) => urls.filter((u): u is string => Boolean(u))),
+          }
+        : null,
+    };
   },
 });
 

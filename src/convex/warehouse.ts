@@ -2062,6 +2062,27 @@ export const reviveProduct = mutation({
 
 /* ------------------------- Stok Barang Defect ------------------------- */
 
+/**
+ * Hapus file foto bagian defect milik satu batch dari Convex storage.
+ * File di storage TIDAK ikut terhapus otomatis saat dokumen batch
+ * di-delete — tanpa ini foto jadi "orphan" dan tetap memakan kuota file
+ * storage (1 GB di tier Free). Panggil di setiap jalur yang menghapus
+ * dokumen defectBatches atau yang menghabiskan stoknya.
+ */
+async function cleanupDefectPhotos(
+  ctx: MutationCtx,
+  batch: Doc<"defectBatches">,
+): Promise<void> {
+  if (!batch.photos || batch.photos.length === 0) return;
+  for (const sid of batch.photos) {
+    try {
+      await ctx.storage.delete(sid);
+    } catch {
+      /* file sudah tidak ada — biarkan */
+    }
+  }
+}
+
 /** Alokasi FIFO khusus stok defect (batch defect tertua dulu). */
 async function allocateDefectFifo(
   ctx: { db: DbReader },
@@ -2207,9 +2228,14 @@ export const defectStockOut = mutation({
       const batch = await ctx.db.get(a.batchId);
       if (!batch) continue;
       totalHpp += a.quantity * (batch.unitCost ?? 0);
+      const sisa = batch.quantity - a.quantity;
       await ctx.db.patch(batch._id, {
-        quantity: batch.quantity - a.quantity,
+        quantity: sisa,
+        // Batch habis → foto defect juga dibersihkan dari storage supaya
+        // kuota file tidak dipenuhi foto barang yang sudah tidak ada.
+        ...(sisa <= 0 ? { photos: undefined } : {}),
       });
+      if (sisa <= 0) await cleanupDefectPhotos(ctx, batch);
     }
 
     const user = await ctx.db.get(userId);
@@ -2636,6 +2662,8 @@ export const deleteDefectMovement = mutation({
         if (remaining > 0) {
           await ctx.db.patch(batch._id, { quantity: remaining });
         } else {
+          // Batch defect ikut terhapus → bersihkan juga file fotonya.
+          await cleanupDefectPhotos(ctx, batch);
           await ctx.db.delete(batch._id);
         }
       }
@@ -2686,6 +2714,9 @@ export const deleteProduct = mutation({
       .withIndex("by_product", (q) => q.eq("productId", id))
       .collect();
     for (const b of defectBatches) {
+      // Bersihkan file foto defect dari storage sebelum dokumen dihapus,
+      // supaya tidak ada foto orphan yang memakan kuota file storage.
+      await cleanupDefectPhotos(ctx, b);
       await ctx.db.delete(b._id);
     }
     const defectMovements = await ctx.db

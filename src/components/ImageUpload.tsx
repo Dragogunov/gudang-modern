@@ -8,6 +8,58 @@ import { toast } from "sonner";
 
 const MAX_FILE_MB = 5;
 
+/* ---- Kompresi foto otomatis (hemat kuota file storage Convex) ----
+ * File storage Convex berkuota 1 GB di tier Free, dan foto defect bisa
+ * memenuhinya cepat kalau diupload dari kamera HP (3–8 MB/foto).
+ * Kompres: sisi maksimal 1200 px + JPEG kualitas 80%. Hasil realistis
+ * 150–400 KB/foto — kualitas tetap jelas untuk dokumentasi defect.
+ */
+const MAX_SIDE_PX = 1200;
+const JPEG_QUALITY = 0.8;
+// File kecil (< 300 KB) tidak perlu diproses — biarkan apa adanya.
+const MIN_COMPRESS_BYTES = 300 * 1024;
+
+async function compressImage(file: File): Promise<File> {
+  // GIF dibiarkan apa adanya (animasi), file kecil pun dipotong langkahnya.
+  if (file.type === "image/gif" || file.size <= MIN_COMPRESS_BYTES) {
+    return file;
+  }
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const image = new Image();
+      image.onload = () => {
+        URL.revokeObjectURL(url);
+        resolve(image);
+      };
+      image.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error("Gagal mendekode gambar."));
+      };
+      image.src = url;
+    });
+    const scale = Math.min(
+      1,
+      MAX_SIDE_PX / Math.max(img.width, img.height),
+    );
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(img.width * scale);
+    canvas.height = Math.round(img.height * scale);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", JPEG_QUALITY),
+    );
+    if (!blob || blob.size === 0 || blob.size >= file.size) return file;
+    const name = file.name.replace(/\.[^.]+$/, "") + ".jpg";
+    return new File([blob], name, { type: "image/jpeg" });
+  } catch {
+    // Kompresi gagal (biasa di browser lama) → pakai file asli saja.
+    return file;
+  }
+}
+
 /**
  * Input foto (image picker) dengan preview instan.
  * Alur: pilih file → preview lokal langsung berubah → file diupload ke
@@ -52,11 +104,12 @@ export function ImageUpload({
     const previous = preview;
     setPreview(objectUrl);
     try {
+      const toUpload = await compressImage(file);
       const uploadUrl = await generateUploadUrl({});
       const res = await fetch(uploadUrl, {
         method: "POST",
-        headers: { "Content-Type": file.type },
-        body: file,
+        headers: { "Content-Type": toUpload.type },
+        body: toUpload,
       });
       if (!res.ok) throw new Error("Upload gagal.");
       const { storageId } = (await res.json()) as { storageId: Id<"_storage"> };

@@ -904,7 +904,7 @@ export function computeAnalytics(
   };
   for (const p of products) {
     const s = seriesOf(p.name);
-    s.stockQty += p && rows.find((r) => r.productId === p._id)?.stock ?? 0;
+    s.stockQty += rows.find((r) => r.productId === p._id)?.stock ?? 0;
   }
   for (const m of outRowsAll) {
     const p = productById.get(m.productId);

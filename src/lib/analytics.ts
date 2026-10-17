@@ -20,6 +20,7 @@ export type AnalyticsParams = {
   leadTimeMaxDays: number;
   reviewPeriodDays: number;
   slaJam: number;
+  opnameRepeatCount: number;
 };
 
 export type BundleProduct = {
@@ -40,6 +41,8 @@ export type BundleBatch = {
   initialQuantity: number;
   unitCost?: number;
   receivedAt: number;
+  supplierId?: string;
+  orderedAt?: number;
 };
 
 export type BundleMovement = {
@@ -57,6 +60,7 @@ export type BundleMovement = {
   returnReason?: string;
   toDefect?: boolean;
   reference?: string;
+  orderAt?: number;
   batchId?: string;
   note?: string;
   movedAt: number;
@@ -88,6 +92,10 @@ export type AnalyticsBundle = {
   prev: { inQty: number; outQty: number; outCount: number };
   history: Record<string, BundleHistory>;
   opnames: BundleOpname[];
+  /** Daftar supplier (untuk nama pada D12). */
+  suppliers?: Array<{ _id: string; name: string }>;
+  /** Asal defect manual (product → qty masuk defect manual di periode). */
+  defectManualQtyByProduct?: Record<string, number>;
 };
 
 /* --------------------------- Util kecil --------------------------- */
@@ -270,7 +278,33 @@ export type AnalyticsResult = {
     perUserPerDay: Array<{ name: string; txns: number; qty: number; days: number; perDay: number | null }>;
     txnsPerDay: number | null;
     txnsPerActiveHour: number | null;
-    specNote: string; // catatan data tanggal order
+    // D10: waktu pemrosesan & SLA (butuh tanggal order dari resi)
+    processing: {
+      measured: number; // jumlah pesanan berlabel tanggal order
+      avgHours: number | null;
+      maxHours: number | null;
+      onTimePct: number | null; // ÷ SLA
+      lateOrders: Array<{
+        reference: string;
+        platform: string;
+        qty: number;
+        hours: number;
+        orderAt: number;
+        movedAt: number;
+      }>;
+    };
+    // D12: performa supplier (butuh tanggal order pada barang masuk)
+    suppliers: Array<{
+      supplierId: string;
+      name: string;
+      shipments: number;
+      qtyReceived: number;
+      avgLeadDays: number | null;
+      maxLeadDays: number | null;
+      onTimePct: number | null;
+      rejectPct: number | null;
+    }>;
+    specNote: string; // catatan prihal data timestamp
   };
   fashion: {
     perSeries: Array<{
@@ -837,16 +871,28 @@ export function computeAnalytics(
 
   /* SKU dengan selisih berulang (≥3 opname terakhir ada selisih) */
   const diffHistory = new Map<string, number[]>();
-  for (const o of bundle.opnames.slice(0, 120)) {
+  for (const o of bundle.opnames.slice(0, 200)) {
     const arr = diffHistory.get(o.productId) ?? [];
     arr.push(o.countedQty - o.systemQty);
     diffHistory.set(o.productId, arr);
   }
+  const repeatCount = Math.max(1, Math.floor(params.opnameRepeatCount || 3));
   const repeatOffenders = Array.from(diffHistory.entries())
-    .filter(([_, diffs]) => diffs.slice(0, 3).filter((d) => d !== 0).length >= 3)
+    .filter(
+      ([_, diffs]) =>
+        diffs.slice(0, repeatCount).filter((d) => d !== 0).length >= repeatCount,
+    )
     .map(([pid, diffs]) => {
       const p = productById.get(pid);
-      return { productId: pid, label: p ? [p.name, p.color !== "-" ? p.color : "", p.size !== "-" ? p.size : ""].filter(Boolean).join(" · ") : "(dihapus)", diffs: diffs.slice(0, 3) };
+      return {
+        productId: pid,
+        label: p
+          ? [p.name, p.color !== "-" ? p.color : "", p.size !== "-" ? p.size : ""]
+              .filter(Boolean)
+              .join(" · ")
+          : "(dihapus)",
+        diffs: diffs.slice(0, repeatCount),
+      };
     });
 
   /* ---------- Operasional gudang (D10) ---------- */
@@ -883,6 +929,95 @@ export function computeAnalytics(
   const busiest = Array.from(perHour.entries()).sort((a, b) => b[1].txns - a[1].txns)[0];
   const activeHours = perHour.size;
   const txnTotal = outRowsAll.length;
+
+  /* ---------- D10: waktu pemrosesan & SLA (dari tanggal order) ---------- */
+  const slaJam = params.slaJam;
+  const procHours: number[] = [];
+  const lateOrders: Array<{
+    reference: string;
+    platform: string;
+    qty: number;
+    hours: number;
+    orderAt: number;
+    movedAt: number;
+  }> = [];
+  const SANE_WINDOW_MS = 21 * DAY; // toleransi resi terlambat dipindai
+  for (const m of outRowsAll) {
+    if (m.orderAt === undefined || !Number.isFinite(m.orderAt)) continue;
+    const diff = m.movedAt - m.orderAt;
+    if (diff < 0 || diff > SANE_WINDOW_MS) continue; // data waktu tidak masuk akal
+    const h = diff / 3_600_000;
+    procHours.push(h);
+    if (h > slaJam) {
+      lateOrders.push({
+        reference: m.reference?.trim() || "(tanpa resi)",
+        platform: m.platform?.trim() || "(tanpa platform)",
+        qty: m.quantity,
+        hours: Math.round(h * 10) / 10,
+        orderAt: m.orderAt,
+        movedAt: m.movedAt,
+      });
+    }
+  }
+  const measured = procHours.length;
+  const avgProcHours = measured > 0 ? sum(procHours) / measured : null;
+  const maxProcHours = measured > 0 ? Math.max(...procHours) : null;
+  const onTimePct = measured > 0
+    ? round1(pct(procHours.filter((h) => h <= slaJam).length, measured))
+    : null;
+  lateOrders.sort((a, b) => b.hours - a.hours);
+
+  /* ---------- D12: performa supplier ---------- */
+  const supplierName = new Map<string, string>();
+  for (const s of bundle.suppliers ?? []) supplierName.set(s._id, s.name);
+  const supplierAgg = new Map<
+    string,
+    { shipments: number; qty: number; leadDays: number[]; products: Set<string> }
+  >();
+  for (const b of bundle.batches) {
+    if (!b.supplierId || b.orderedAt === undefined) continue;
+    const lead = Math.floor((b.receivedAt - b.orderedAt) / DAY);
+    if (lead < 0) continue; // tanggal order dibalik — lewati
+    let a = supplierAgg.get(b.supplierId);
+    if (!a) {
+      a = { shipments: 0, qty: 0, leadDays: [], products: new Set() };
+      supplierAgg.set(b.supplierId, a);
+    }
+    a.shipments += 1;
+    a.qty += b.initialQuantity;
+    a.leadDays.push(lead);
+    a.products.add(b.productId);
+  }
+  const defectManual = bundle.defectManualQtyByProduct ?? {};
+  const supplierRows = Array.from(supplierAgg.entries())
+    .map(([sid, a]) => {
+      const avgLead = sum(a.leadDays) / a.leadDays.length;
+      const onTime = pct(
+        a.leadDays.filter((d) => d <= params.leadTimeDays).length,
+        a.leadDays.length,
+      );
+      // Reject% (aproksimasi): qty defect masuk manual pada periode ini atas
+      // produk yang dikirim supplier itu ÷ total qty diterima supplier itu.
+      let denom = 0;
+      let reject = 0;
+      for (const pid of a.products) {
+        denom += defectManual[pid] ?? 0;
+      }
+      reject = denom;
+      const rejectPct = a.qty > 0 && reject > 0 ? round1((reject / a.qty) * 100) : null;
+      return {
+        supplierId: sid,
+        name: supplierName.get(sid) || "(supplier dihapus)",
+        shipments: a.shipments,
+        qtyReceived: a.qty,
+        avgLeadDays: Math.round(avgLead * 10) / 10,
+        maxLeadDays: Math.max(...a.leadDays),
+        onTimePct:
+          onTime === null ? null : Math.round(onTime * 10) / 10,
+        rejectPct,
+      };
+    })
+    .sort((a, b) => b.qtyReceived - a.qtyReceived);
 
   /* ---------- Fashion (D11): size curve per series + ketidakseimbangan ---------- */
   const seriesAgg = new Map<
@@ -1023,8 +1158,16 @@ export function computeAnalytics(
     notifications.push({
       level: "warn",
       type: "selisih opname berulang",
-      message: `${item.label}: 3 opname terakhir selalu selisih (${item.diffs.map((d) => (d > 0 ? `+${d}` : d)).join(", ")}).`,
+      message: `${item.label}: ${repeatCount} opname terakhir selalu selisih (${item.diffs.map((d) => (d > 0 ? `+${d}` : d)).join(", ")}).`,
       productId: item.productId,
+    });
+  }
+  // Pesanan lolos SLA (bila tanggal order terekam dari resi).
+  for (const o of lateOrders.slice(0, 5)) {
+    notifications.push({
+      level: "warn",
+      type: "melewati SLA",
+      message: `Resi ${o.reference} (${o.platform}): scan ${o.hours > 24 ? Math.round(o.hours / 24) + " hari" : o.hours + " jam"} setelah order — melewati SLA ${slaJam} jam.`,
     });
   }
   const bigDiffRows = opnameLatest.filter((o) => {
@@ -1145,9 +1288,20 @@ export function computeAnalytics(
         .sort((a, b) => b.txns - a.txns),
       txnsPerDay: round1(div(txnTotal, periodDays)),
       txnsPerActiveHour: round1(div(txnTotal, Math.max(1, activeHours))),
-      specNote:
-        "Waktu pemrosesan = waktu scan − tanggal order. Timestamp tanggal order belum tersedia pada transaksi keluar, jadi metrik ini (dan persentase kirim tepat waktu menurut SLA) dihitung '-' sampai tanggal order mulai direkam dari sumber resi.",
-    },
+      processing: {
+        measured,
+        avgHours: avgProcHours === null ? null : Math.round(avgProcHours * 10) / 10,
+        maxHours: maxProcHours === null ? null : Math.round(maxProcHours * 10) / 10,
+        onTimePct,
+        lateOrders: lateOrders.slice(0, 20),
+      },
+      suppliers: supplierRows,
+      specNote: measured === 0
+        ? "Metrik waktu pemrosesan & SLA aktif setelah tanggal order terekam — cukup scan resi saat barang keluar (Scan → tanggal order) atau isi saat input barang masuk untuk lead time supplier."
+        : supplierRows.length === 0
+          ? "Tanggal order barang keluar sudah terekam. Tambahkan \"Tanggal order\" pada barang masuk agar lead time supplier juga terhitung."
+          : "",
+      },
     fashion,
     notifications,
   };

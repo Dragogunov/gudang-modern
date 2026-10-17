@@ -1688,6 +1688,13 @@ const PARAM_FIELDS: Array<{
     suffix: "jam",
     min: 1,
   },
+  {
+    key: "opnameRepeatCount",
+    label: "Opname terakhir (selisih berulang)",
+    hint: "Berapa opname terakhir dipakai menandai SKU yang selisihnya berulang",
+    suffix: "opname",
+    min: 1,
+  },
 ];
 
 function AnalyticsParamsTab() {

@@ -15,6 +15,7 @@ export const analyticsParams = v.object({
   leadTimeMaxDays: v.number(), // lead time maksimum (hari)
   reviewPeriodDays: v.number(), // periode review (hari)
   slaJam: v.number(), // SLA pemrosesan pesanan (jam)
+  opnameRepeatCount: v.number(), // jumlah opname terakhir untuk deteksi selisih berulang
 });
 
 export const ROLES = {
@@ -95,6 +96,8 @@ const schema = defineSchema(
       unitCost: v.optional(v.number()), // HPP per unit pada batch ini
       supplierId: v.optional(v.id("suppliers")),
       receivedAt: v.number(), // tanggal masuk (ms)
+      // Tanggal order ke supplier — untuk metrik lead time aktual (D12).
+      orderedAt: v.optional(v.number()),
       note: v.optional(v.string()),
       createdBy: v.optional(v.id("users")),
     }).index("by_product", ["productId", "receivedAt"]),
@@ -136,6 +139,10 @@ const schema = defineSchema(
       // tahu batch mana yang harus disesuaikan.
       batchId: v.optional(v.id("stockBatches")),
       reference: v.optional(v.string()), // no. referensi / resi
+      // Tanggal order dari resi (mis. tanggal pesanan dibuat di Shopee /
+      // Plugo) — untuk metrik waktu pemrosesan & SLA. Ditangkap saat scan
+      // resi atau diisi manual.
+      orderAt: v.optional(v.number()),
       note: v.optional(v.string()),
       movedAt: v.number(), // tanggal transaksi (ms)
       createdBy: v.optional(v.id("users")),

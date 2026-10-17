@@ -703,6 +703,8 @@ function StockInDialog({
     ),
   );
   const [supplierId, setSupplierId] = useState<string>("");
+  // Tanggal order ke supplier (opsional) — untuk lead time aktual di Analitik.
+  const [orderedDate, setOrderedDate] = useState("");
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -726,6 +728,9 @@ function StockInDialog({
         unitCost: cost ? Number(cost) : undefined,
         receivedAt,
         supplierId: supplierId ? (supplierId as Id<"suppliers">) : undefined,
+        ...(orderedDate
+          ? { orderedAt: new Date(`${orderedDate}T00:00:00+07:00`).getTime() }
+          : {}),
         note: note || undefined,
       });
       toast.success(`${n} ${unit} masuk — batch ${date} dibuat.`);
@@ -816,14 +821,30 @@ function StockInDialog({
               </select>
             </div>
           </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="di-note">Catatan (opsional)</Label>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-1.5">
+              <Label htmlFor="di-ordered">Tanggal order (opsional)</Label>
+              <Input
+                id="di-ordered"
+                type="date"
+                value={orderedDate}
+                max={date}
+                onChange={(e) => setOrderedDate(e.target.value)}
+              />
+              <p className="text-[11px] text-muted-foreground">
+                Dengan tanggal order, lead time supplier bisa dihitung di
+                Analitik → Gudang.
+              </p>
+            </div>
+            <div className="grid gap-1.5 items-end pb-1">
+              <Label htmlFor="di-note">Catatan (opsional)</Label>
             <Input
               id="di-note"
               value={note}
               onChange={(e) => setNote(e.target.value)}
               placeholder="mis. PO-2026 / supplier A"
             />
+            </div>
           </div>
           <DialogFooter className="mt-2">
             <Button type="button" variant="ghost" onClick={onClose}>

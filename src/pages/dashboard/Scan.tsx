@@ -18,6 +18,7 @@ import {
   Maximize2,
   Megaphone,
   Minimize2,
+  PackageSearch,
   PackageX,
   Plus,
   ScanLine,
@@ -28,6 +29,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { parseResiInfo, isProbablyWaybill } from "@/lib/resi";
 import { formatRupiah, formatRupiahShort, localDateKey, productLabel } from "@/lib/warehouse";
 
 const REGION_ID = "warehouse-scanner-region";
@@ -249,6 +251,10 @@ export default function Scan() {
   // diganti manual lewat selector di keranjang.
   const [platform, setPlatform] = useState("");
   const [expedition, setExpedition] = useState("");
+  // Resi pesanan aktif (dari scan resi atau manual) + tanggal order dari
+  // resi — sumber metrik waktu pemrosesan & SLA di Analitik.
+  const [resiRef, setResiRef] = useState("");
+  const [resiOrder, setResiOrder] = useState("");
   // Kebutuhan barang keluar: "sale" (penjualan normal, default) atau
   // kebutuhan khusus non-penjualan — tetap mengurangi stok tetapi
   // direkap terpisah di Laporan Tren → Kebutuhan Khusus.
@@ -351,6 +357,18 @@ export default function Scan() {
     const dropHead = () => setPendingQueue((q) => q.slice(1));
 
     if (foundProduct === null) {
+      // Token menyerupai no. resi → simpan sebagai resi pesanan aktif,
+      // jangan keluarkan galat "kode tidak ditemukan".
+      if (isProbablyWaybill(head.code)) {
+        const info = parseResiInfo(head.code);
+        if (!resiRef) setResiRef(head.code);
+        if (info?.orderAt && !resiOrder) setResiOrder(localDateKey(info.orderAt));
+        toast.message("Resi terpasang", {
+          description: `No. ${head.code} — berlaku untuk transaksi berikutnya.`,
+        });
+        dropHead();
+        return;
+      }
       toast.error(`Kode "${head.code}" tidak ditemukan di katalog.`);
       dropHead();
       return;
@@ -458,6 +476,41 @@ export default function Scan() {
           // titik-koma. Contoh: "Platform: Shopee\nEkspedisi: JNE\nAZN-001 x3".
           const { entries, platform: qrPlatform, expedition: qrExpedition } =
             parseScanPayload(decoded);
+          // Info resi dari payload (QR marketplace: tanggal order, no. resi)
+          const resiInfo = parseResiInfo(decoded);
+          if (resiInfo) {
+            if (resiInfo.reference && !resiRef) setResiRef(resiInfo.reference);
+            if (resiInfo.orderAt && !resiOrder) {
+              setResiOrder(localDateKey(resiInfo.orderAt));
+            }
+            if (entries.length === 0) {
+              if (resiInfo.platform && !qrPlatform) setPlatform(resiInfo.platform);
+              if (resiInfo.expedition && !qrExpedition)
+                setExpedition(resiInfo.expedition);
+              toast.message("Resi terpasang", {
+                description: [
+                  `No. ${resiInfo.reference}`,
+                  resiInfo.orderAt
+                    ? `Order: ${localDateKey(resiInfo.orderAt)}`
+                    : undefined,
+                  resiInfo.platform,
+                  resiInfo.expedition,
+                  "Keranjang tidak berubah",
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
+              });
+            }
+          } else if (qrPlatform || qrExpedition) {
+            // QR berisi platform/ekspedisi saja (tanpa no. resi/produk).
+            if (qrPlatform) setPlatform(qrPlatform);
+            if (qrExpedition) setExpedition(qrExpedition);
+            if (qrPlatform || qrExpedition) {
+              toast.message("Platform & ekspedisi terisi dari QR", {
+                description: [qrPlatform, qrExpedition].filter(Boolean).join(" · "),
+              });
+            }
+          }
           if (entries.length > 1) {
             const withQty = entries.filter((e) => e.qty !== undefined).length;
             toast.success(
@@ -465,15 +518,6 @@ export default function Scan() {
                 ? `${entries.length} kode terbaca dari QR (${withQty} disertai jumlah)`
                 : `${entries.length} kode terbaca dari QR`,
             );
-          }
-          if (qrPlatform) setPlatform(qrPlatform);
-          if (qrExpedition) setExpedition(qrExpedition);
-          if (qrPlatform || qrExpedition) {
-            toast.message("Platform & ekspedisi terisi dari QR", {
-              description: [qrPlatform, qrExpedition]
-                .filter(Boolean)
-                .join(" · "),
-            });
           }
           entries.forEach((e) => addEntryToCart(e));
         },
@@ -526,6 +570,27 @@ export default function Scan() {
     }
     const { entries, platform: qrPlatform, expedition: qrExpedition } =
       parseScanPayload(raw);
+    const resiInfo = parseResiInfo(raw);
+    if (resiInfo) {
+      if (resiInfo.reference && !resiRef) setResiRef(resiInfo.reference);
+      if (resiInfo.orderAt && !resiOrder) setResiOrder(localDateKey(resiInfo.orderAt));
+      if (entries.length === 0) {
+        if (resiInfo.platform && !qrPlatform) setPlatform(resiInfo.platform);
+        if (resiInfo.expedition && !qrExpedition) setExpedition(resiInfo.expedition);
+        toast.message("Resi terpasang", {
+          description: [
+            `No. ${resiInfo.reference}`,
+            resiInfo.orderAt ? `Order: ${localDateKey(resiInfo.orderAt)}` : undefined,
+            resiInfo.platform,
+            resiInfo.expedition,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        });
+        setManualCode("");
+        return;
+      }
+    }
     if (qrPlatform) setPlatform(qrPlatform);
     if (qrExpedition) setExpedition(qrExpedition);
     entries.forEach((e) => addEntryToCart(e));
@@ -578,6 +643,11 @@ export default function Scan() {
           expedition:
             outCategory === "sale" ? expedition || undefined : undefined,
           outCategory: outCategory === "sale" ? undefined : outCategory,
+          // No. resi & tanggal order aktif (resi/Plugo/manual) → metrik SLA.
+          ...(resiRef.trim() ? { reference: resiRef.trim() } : {}),
+          ...(resiOrder
+            ? { orderAt: new Date(`${resiOrder}T00:00:00+07:00`).getTime() }
+            : {}),
         });
         totalHpp += res.totalHpp;
         totalQty += item.qty;
@@ -585,6 +655,9 @@ export default function Scan() {
       }
       setLastOut({ items: cart.length, qty: totalQty, hpp: totalHpp });
       setCart([]);
+      // Resi habis terpakai pada transaksi ini → bersihkan untuk pesanan baru.
+      setResiRef("");
+      setResiOrder("");
       toast.success(
         `${cart.length} produk (${totalQty} unit) tercatat keluar · HPP ${formatRupiah(totalHpp)}` +
           (viaLabel > 0 ? ` · ${viaLabel} dari label batch` : ""),
@@ -998,6 +1071,57 @@ export default function Scan() {
                     </div>
                   </div>
                 </div>
+              </CardContent>
+            </Card>
+
+            {/* Resi marketplace — no. resi & tanggal order */}
+            <Card className="mt-3 rounded-2xl border-border/70 card-soft">
+              <CardContent className="p-4">
+                <p className="flex items-center gap-1.5 text-sm font-semibold">
+                  <PackageSearch className="size-4 text-primary" />
+                  Resi Pesanan (opsional)
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Scan barcode/QR resi Shopee, TikTok, Plugo, atau ekspedisi
+                  — atau ketik no. resi &amp; tanggal order manual. Dipakai
+                  untuk metrik waktu pemrosesan &amp; SLA di halaman
+                  Analitik → Gudang.
+                </p>
+                <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_auto]">
+                  <Input
+                    value={resiRef}
+                    onChange={(e) => setResiRef(e.target.value)}
+                    placeholder="No. resi / waybill (mis. SP1824431234)"
+                    inputMode="text"
+                    className="uppercase"
+                  />
+                  <div className="flex items-center gap-2">
+                    <Label className="shrink-0 text-xs text-muted-foreground">
+                      Tanggal order
+                    </Label>
+                    <Input
+                      type="date"
+                      value={resiOrder}
+                      max={localDateKey(Date.now())}
+                      onChange={(e) => setResiOrder(e.target.value)}
+                      className="w-40"
+                      aria-label="Tanggal order"
+                    />
+                  </div>
+                </div>
+                {(resiRef || resiOrder) && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="mt-2 h-7 px-2 text-xs text-muted-foreground"
+                    onClick={() => {
+                      setResiRef("");
+                      setResiOrder("");
+                    }}
+                  >
+                    <X className="size-3.5" /> Hapus resi
+                  </Button>
+                )}
               </CardContent>
             </Card>
 

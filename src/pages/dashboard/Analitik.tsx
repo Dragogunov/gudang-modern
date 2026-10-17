@@ -905,9 +905,9 @@ function GudangTab({ analytics }: { analytics: NonNullable<ReturnType<typeof com
     <div className="flex flex-col gap-4">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="Throughput pesanan" value={`${fmtNum(o.txnsPerDay)} / hari`} sub={`${fmtNum(o.txnsPerActiveHour)} per jam aktif`} icon={<Gauge className="size-5" />} />
-        <StatCard label="Jam tersibuk" value={o.busiestHour?.label ?? "–"} sub={`${fmtInt(o.busiestHour?.txns ?? 0)} transaksi scan`} icon={<CalendarClock className="size-5" />} tone="bg-amber-500/10 text-amber-600 dark:text-amber-400" />
-        <StatCard label="Qty hari tersibuk" value={fmtInt(analytics.cards.peakDay?.qty ?? 0)} sub={analytics.cards.peakDay?.label} icon={<TrendingUp className="size-5" />} tone="bg-sky-500/10 text-sky-600 dark:text-sky-400" />
-        <StatCard label="Total scan keluar" value={fmtInt(analytics.cards.outMonth)} sub={`periode ${analytics.periodDays} hari`} icon={<Package className="size-5" />} tone="bg-red-500/10 text-red-600 dark:text-red-400" />
+        <StatCard label="Waktu pemrosesan rata-rata" value={o.processing.avgHours === null ? "–" : `${fmtNum(o.processing.avgHours)} jam`} sub={o.processing.measured > 0 ? `${o.processing.measured} pesanan berlabel tanggal order · max ${fmtNum(o.processing.maxHours)} jam` : "perlu tanggal order dari resi"} icon={<CalendarClock className="size-5" />} tone="bg-violet-500/10 text-violet-600 dark:text-violet-400" />
+        <StatCard label="Kirim tepat waktu (SLA)" value={fmtPct(o.processing.onTimePct)} sub={`SLA ${analytics.params.slaJam} jam sejak tanggal order`} icon={<BadgeCheck className="size-5" />} tone="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" />
+        <StatCard label="Melewati SLA" value={fmtInt(o.processing.lateOrders.length)} sub={o.processing.measured > 0 ? "pesanan lambat diproses" : "scan resi untuk mengaktifkan"} icon={<AlertTriangle className="size-5" />} tone="bg-red-500/10 text-red-600 dark:text-red-400" />
       </div>
 
       <Card className="rounded-2xl border-border/70 card-soft">
@@ -963,10 +963,91 @@ function GudangTab({ analytics }: { analytics: NonNullable<ReturnType<typeof com
         </CardContent>
       </Card>
 
-      <div className="flex items-start gap-2 rounded-xl border border-sky-500/30 bg-sky-500/5 p-3 text-xs text-sky-700 dark:text-sky-300">
-        <Info className="mt-0.5 size-4 shrink-0" />
-        <p>{o.specNote}</p>
-      </div>
+      {/* Pesanan melewati SLA (dari resi berlabel tanggal order) */}
+      {o.processing.lateOrders.length > 0 && (
+        <Card className="rounded-2xl border-border/70 card-soft">
+          <CardHeader className="pb-2"><CardTitle className="text-sm font-semibold">Pesanan melewati SLA</CardTitle></CardHeader>
+          <CardContent className="p-0">
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>No. resi</TableHead>
+                    <TableHead>Platform</TableHead>
+                    <TableHead className="text-right">Qty</TableHead>
+                    <TableHead className="text-right">Waktu proses</TableHead>
+                    <TableHead className="text-right">Scan</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {o.processing.lateOrders.map((row, i) => (
+                    <TableRow key={`${row.reference}-${i}`}>
+                      <TableCell className="max-w-44 truncate font-mono text-xs font-semibold">{row.reference}</TableCell>
+                      <TableCell className="text-xs">{row.platform}</TableCell>
+                      <TableCell className="text-right tabular-nums">{fmtInt(row.qty)}</TableCell>
+                      <TableCell className="text-right tabular-nums font-semibold text-red-600 dark:text-red-400">{row.hours} jam</TableCell>
+                      <TableCell className="text-right text-[11px] text-muted-foreground">
+                        {new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(row.movedAt)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Supplier (D12) */}
+      {o.suppliers.length > 0 && (
+        <Card className="rounded-2xl border-border/70 card-soft">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-semibold">Performa supplier</CardTitle>
+          </CardHeader>
+          <CardContent className="p-0">
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Supplier</TableHead>
+                    <TableHead className="text-right">Kirim</TableHead>
+                    <TableHead className="text-right">Qty diterima</TableHead>
+                    <TableHead className="text-right">Lead time rata²</TableHead>
+                    <TableHead className="text-right">Lead max</TableHead>
+                    <TableHead className="text-right">Tepat waktu</TableHead>
+                    <TableHead className="text-right">Reject*</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {o.suppliers.map((s) => (
+                    <TableRow key={s.supplierId}>
+                      <TableCell className="font-medium">{s.name}</TableCell>
+                      <TableCell className="text-right tabular-nums">{fmtInt(s.shipments)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{fmtInt(s.qtyReceived)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{fmtNum(s.avgLeadDays)} hari</TableCell>
+                      <TableCell className="text-right tabular-nums text-muted-foreground">{fmtInt(s.maxLeadDays)} hari</TableCell>
+                      <TableCell className="text-right tabular-nums">{fmtPct(s.onTimePct)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{fmtPct(s.rejectPct)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+            <p className="border-t border-border/60 px-4 py-2 text-[11px] text-muted-foreground">
+              Lead time = tanggal masuk − tanggal order (isi di form Barang
+              Masuk). *Reject% aproksimasi: qty masuk defect manual atas produk
+              supplier itu ÷ qty diterima.
+            </p>
+          </CardContent>
+        </Card>
+      )}
+
+      {o.specNote && (
+        <div className="flex items-start gap-2 rounded-xl border border-sky-500/30 bg-sky-500/5 p-3 text-xs text-sky-700 dark:text-sky-300">
+          <Info className="mt-0.5 size-4 shrink-0" />
+          <p>{o.specNote}</p>
+        </div>
+      )}
     </div>
   );
 }

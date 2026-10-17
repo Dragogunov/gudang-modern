@@ -1236,9 +1236,11 @@ export const stockIn = mutation({
     unitCost: v.optional(v.number()),
     receivedAt: v.optional(v.number()),
     supplierId: v.optional(v.id("suppliers")),
+    // Tanggal order ke supplier — untuk lead time aktual (D12).
+    orderedAt: v.optional(v.number()),
     note: v.optional(v.string()),
   },
-  handler: async (ctx, { productId, quantity, unitCost, receivedAt, supplierId, note }) => {
+  handler: async (ctx, { productId, quantity, unitCost, receivedAt, supplierId, orderedAt, note }) => {
     const userId = await requireActiveUser(ctx);
     if (!Number.isFinite(quantity) || quantity <= 0) {
       throw new Error("Jumlah harus lebih dari 0.");
@@ -1277,11 +1279,15 @@ export const stockIn = mutation({
         if (!keeper.unitCost && b.unitCost) keeper.unitCost = b.unitCost;
         if (!keeper.supplierId && b.supplierId)
           keeper.supplierId = b.supplierId;
+        if (!keeper.orderedAt && b.orderedAt) keeper.orderedAt = b.orderedAt;
         if (!keeper.note && b.note) keeper.note = b.note;
         await ctx.db.delete(b._id);
       }
       keeper.receivedAt = day.start;
-      await ctx.db.patch(keeper._id, { receivedAt: day.start });
+      await ctx.db.patch(keeper._id, {
+        receivedAt: day.start,
+        ...(orderedAt !== undefined ? { orderedAt } : {}),
+      });
     }
 
     if (sameDay.length > 0) {
@@ -1292,6 +1298,7 @@ export const stockIn = mutation({
       await ctx.db.patch(target._id, {
         quantity: target.quantity + quantity,
         initialQuantity: target.initialQuantity + quantity,
+        ...(orderedAt !== undefined ? { orderedAt } : {}),
         ...(unitCost !== undefined && (target.unitCost ?? 0) !== unitCost
           ? { unitCost }
           : {}),
@@ -1323,6 +1330,10 @@ export const stockIn = mutation({
       unitCost: unitCost ?? undefined,
       receivedAt: day.start,
       supplierId: supplierId ?? undefined,
+      orderedAt:
+        orderedAt !== undefined && Number.isFinite(orderedAt) && orderedAt > 0
+          ? orderedAt
+          : undefined,
       note: note?.trim() || undefined,
       createdBy: userId,
     });
@@ -1363,6 +1374,9 @@ export const stockOut = mutation({
     source: v.optional(v.union(v.literal("manual"), v.literal("scan"))),
     platform: v.optional(v.string()), // mis. "Shopee", "WA", "Website"
     expedition: v.optional(v.string()), // mis. "JNE", "J&T", "Ambil Sendiri"
+    // Tanggal order dari resi (untuk metrik SLA D10). Searah tanggal
+    // order marketplace; nilainya tindakanen scan resi jam scan lewat.
+    orderAt: v.optional(v.number()),
     // Kategori kebutuhan: "sale" (default, penjualan normal) atau
     // kebutuhan khusus non-penjualan (kol/sample/konten/lainnya).
     outCategory: v.optional(
@@ -1387,6 +1401,7 @@ export const stockOut = mutation({
       source,
       platform,
       expedition,
+      orderAt,
       outCategory,
     },
   ) => {
@@ -1482,6 +1497,10 @@ export const stockOut = mutation({
       source: source ?? "manual",
       platform: platform?.trim() || undefined,
       expedition: expedition?.trim() || undefined,
+      orderAt:
+        orderAt !== undefined && Number.isFinite(orderAt) && orderAt > 0
+          ? orderAt
+          : undefined,
       outCategory:
         outCategory === undefined || outCategory === "sale"
           ? undefined
@@ -1821,11 +1840,12 @@ export const updateStockBatch = mutation({
     receivedAt: v.optional(v.number()),
     note: v.optional(v.string()),
     supplierId: v.optional(v.id("suppliers")),
+    orderedAt: v.optional(v.number()),
     pin: v.string(),
   },
   handler: async (
     ctx,
-    { id, initialQuantity, unitCost, receivedAt, note, supplierId, pin },
+    { id, initialQuantity, unitCost, receivedAt, note, supplierId, orderedAt, pin },
   ) => {
     await requireSupervisorWithPin(ctx, pin);
 
@@ -1886,6 +1906,9 @@ export const updateStockBatch = mutation({
       ...(note !== undefined ? { note: note.trim() || undefined } : {}),
       ...(supplierId !== undefined
         ? { supplierId: supplierId || undefined }
+        : {}),
+      ...(orderedAt !== undefined
+        ? { orderedAt: orderedAt > 0 ? orderedAt : undefined }
         : {}),
     });
 

@@ -20,12 +20,14 @@ export const getAnalyticsBundle = query({
       throw new Error("Rentang periode tidak valid.");
     }
 
-    const [allProducts, allBatches, allMovements, allOpnames] =
+    const [allProducts, allBatches, allMovements, allOpnames, allSuppliers, defectInMovements] =
       await Promise.all([
         ctx.db.query("products").collect(),
         ctx.db.query("stockBatches").collect(),
         ctx.db.query("movements").collect(), // semua riwayat (ledger utuh)
         ctx.db.query("stockOpnames").collect(),
+        ctx.db.query("suppliers").collect(),
+        ctx.db.query("defectMovements").collect(),
       ]);
 
     const products = allProducts
@@ -135,6 +137,29 @@ export const getAnalyticsBundle = query({
         Array.from(history.entries()).map(([k, v2]) => [k as string, v2]),
       ),
       opnames,
+      suppliers: allSuppliers
+        .filter((s) => !s.archived)
+        .map((s) => ({ _id: s._id, name: s.name })),
+      // Qty barang masuk defect manual per produk di periode — aproksimasi
+      // untuk persentase reject per supplier (D12).
+      defectManualQtyByProduct: Object.fromEntries(
+        Array.from(
+          defectInMovements
+            .filter(
+              (d) =>
+                d.type === "in" &&
+                (d.origin ?? "manual") === "manual" &&
+                d.movedAt >= start &&
+                d.movedAt < end &&
+                activeIds.has(d.productId),
+            )
+            .reduce((acc, d) => {
+              acc.set(d.productId, (acc.get(d.productId) ?? 0) + d.quantity);
+              return acc;
+            }, new Map<Id<"products">, number>())
+            .entries(),
+        ).map(([k, v]) => [k as string, v]),
+      ),
     };
   },
 });

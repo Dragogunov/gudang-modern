@@ -312,6 +312,7 @@ export const DEFAULT_ANALYTICS_PARAMS = {
   leadTimeMaxDays: 10,
   reviewPeriodDays: 7,
   slaJam: 24,
+  opnameRepeatCount: 3,
 } as const;
 
 /** Parameter analitik saat ini (fallback nilai default bila belum diatur). */
@@ -366,6 +367,11 @@ export const saveAnalyticsParams = mutation({
       leadTimeMaxDays: clean(params.leadTimeMaxDays, 0, DEFAULT_ANALYTICS_PARAMS.leadTimeMaxDays),
       reviewPeriodDays: clean(params.reviewPeriodDays, 0, DEFAULT_ANALYTICS_PARAMS.reviewPeriodDays),
       slaJam: clean(params.slaJam, 1, DEFAULT_ANALYTICS_PARAMS.slaJam),
+      opnameRepeatCount: clean(
+        params.opnameRepeatCount,
+        1,
+        DEFAULT_ANALYTICS_PARAMS.opnameRepeatCount,
+      ),
     };
 
     const row = await ctx.db

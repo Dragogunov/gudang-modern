@@ -14,6 +14,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
+  ChartColumnBig,
   CircleOff,
   FileBarChart2,
   LayoutDashboard,
@@ -37,6 +38,7 @@ const nav = [
   { to: "/dashboard/defect", label: "Defect", short: "Defect", icon: CircleOff },
   { to: "/dashboard/retur", label: "Retur", short: "Retur", icon: RotateCcw },
   { to: "/dashboard/laporan", label: "Laporan", short: "Laporan", icon: FileBarChart2 },
+  { to: "/dashboard/analitik", label: "Analitik", short: "Analitik", icon: ChartColumnBig },
 ];
 export default function AppShell() {
   const { user, signOut } = useAuth();
@@ -146,7 +148,7 @@ export default function AppShell() {
 
       {/* Bottom nav (mobile) */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-border/70 bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md sm:hidden">
-        <div className="mx-auto grid max-w-lg grid-cols-8">
+        <div className="mx-auto grid max-w-lg grid-cols-[repeat(9,minmax(0,1fr))]">
           {nav.map((item) => (
             <NavLink
               key={item.to}

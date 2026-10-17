@@ -28,6 +28,7 @@ import {
   Star,
   TrendingUp,
 } from "lucide-react";
+import { SeriesSelect } from "@/components/SeriesSelect";
 import { useState } from "react";
 import {
   CartesianGrid,
@@ -112,11 +113,15 @@ export default function TrenTab({ rangeKey }: { rangeKey: string }) {
   const [topMode, setTopMode] = useState<"qty" | "revenue">("qty");
   const [usageMode, setUsageMode] = useState<"colors" | "sizes">("colors");
   // Series yang dipilih di panel "Rekap Per Series" — default = yang
-  // paling banyak keluar pada periode ini.
+  // paling banyak keluar pada periode ini (string kosong = otomatis).
   const [seriesName, setSeriesName] = useState<string>("");
 
   const args = analyticsArgsFromKey(rangeKey);
-  const data = useQuery(api.warehouse.getTrendAnalytics, args);
+  const data = useQuery(api.warehouse.getTrendAnalytics, {
+    ...args,
+    // Pie komposisi warna & size mengikuti series yang dipilih user.
+    ...(seriesName ? { seriesName } : {}),
+  });
 
   if (data === undefined) {
     return (
@@ -357,18 +362,17 @@ export default function TrenTab({ rangeKey }: { rangeKey: string }) {
             </p>
           ) : (
             <>
-              {/* Pemilih series */}
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {perSeries.map((s) => (
-                  <button
-                    key={s.name}
-                    type="button"
-                    onClick={() => setSeriesName(s.name)}
-                    className={chipCls(seriesName === s.name)}
-                  >
-                    {s.name} ({s.totalQty})
-                  </button>
-                ))}
+              {/* Pemilih series — dropdown + pencarian nama */}
+              <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+                <SeriesSelect
+                  options={data.allSeriesNames ?? [selectedSeries.name]}
+                  value={seriesName || `Teratas: ${selectedSeries.name}`}
+                  placeholder="Series teratas (otomatis)"
+                  emptyText="Series tidak ditemukan di periode ini."
+                  showAllItem
+                  allLabel="Series teratas (otomatis)"
+                  onChange={(name) => setSeriesName(name)}
+                />
               </div>
 
               {/* 1. Tabel rekap warna × ukuran */}

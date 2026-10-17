@@ -3,6 +3,20 @@ import { defineSchema, defineTable } from "convex/server";
 import { Infer, v } from "convex/values";
 
 // default user roles. can add / remove based on the project as needed
+export const analyticsParams = v.object({
+  periodeAnalisis: v.number(), // periode analisis (hari)
+  ambangSlowMoving: v.number(), // hari tidak bergerak → slow moving
+  ambangDeadStock: v.number(), // hari tidak bergerak → dead stock
+  safetyDays: v.number(), // fallback safety stock (hari)
+  ambangOverstockDays: v.number(), // days of stock dianggap overstock
+  biayaSimpanPct: v.number(), // % biaya penyimpanan / tahun dari nilai persediaan
+  biayaOrder: v.number(), // biaya sekali pesan ke supplier (Rp)
+  leadTimeDays: v.number(), // lead time rata-rata supplier (hari)
+  leadTimeMaxDays: v.number(), // lead time maksimum (hari)
+  reviewPeriodDays: v.number(), // periode review (hari)
+  slaJam: v.number(), // SLA pemrosesan pesanan (jam)
+});
+
 export const ROLES = {
   ADMIN: "admin",
   USER: "user",
@@ -194,6 +208,8 @@ const schema = defineSchema(
       platforms: v.optional(v.array(v.string())), // pilihan kanal penjualan
       expeditions: v.optional(v.array(v.string())), // pilihan ekspedisi
       lowStockThreshold: v.optional(v.number()), // batas minimum stok per varian
+      // Parameter dashboard analitik (diubah lewat Pengaturan, halaman Analitik).
+      analyticsParams: v.optional(analyticsParams),
     }).index("key", ["key"]),
 
     // Daftar supplier untuk barang masuk

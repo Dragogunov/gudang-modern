@@ -1,7 +1,8 @@
 import { v } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { query, mutation } from "./_generated/server";
-import { warehouseRoleValidator } from "./schema";
+import { warehouseRoleValidator, analyticsParams } from "./schema";
+import type { Infer } from "convex/values";
 
 /* ------------------------------ Profile ------------------------------ */
 
@@ -294,5 +295,88 @@ export const saveChannelOptions = mutation({
         lowStockThreshold: nextThreshold,
       });
     }
+  },
+});
+
+/* ------------------ Parameter dashboard analitik ------------------ */
+
+export const DEFAULT_ANALYTICS_PARAMS = {
+  periodeAnalisis: 30,
+  ambangSlowMoving: 30,
+  ambangDeadStock: 90,
+  safetyDays: 7,
+  ambangOverstockDays: 90,
+  biayaSimpanPct: 20,
+  biayaOrder: 0,
+  leadTimeDays: 7,
+  leadTimeMaxDays: 10,
+  reviewPeriodDays: 7,
+  slaJam: 24,
+} as const;
+
+/** Parameter analitik saat ini (fallback nilai default bila belum diatur). */
+export const getAnalyticsParams = query({
+  args: {},
+  handler: async (ctx) => {
+    const row = await ctx.db
+      .query("appSettings")
+      .withIndex("key", (q) => q.eq("key", "main"))
+      .unique();
+    return { ...DEFAULT_ANALYTICS_PARAMS, ...(row?.analyticsParams ?? {}) };
+  },
+});
+
+/**
+ * Simpan parameter analitik — hanya atasan, wajib PIN.
+ */
+export const saveAnalyticsParams = mutation({
+  args: {
+    params: analyticsParams,
+    pin: v.string(),
+  },
+  handler: async (ctx, { params, pin }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Harus masuk terlebih dahulu.");
+    const user = await ctx.db.get(userId);
+    if (user?.warehouseRole !== "supervisor") {
+      throw new Error("Hanya atasan yang dapat mengubah parameter analitik.");
+    }
+    if (!user?.pinHash || !user.pinSalt) {
+      throw new Error(
+        "Atasan belum menetapkan PIN. Atur dulu di menu Pengaturan → Akun.",
+      );
+    }
+    const hash = await hashPin(pin, user.pinSalt);
+    if (hash !== user.pinHash) {
+      throw new Error("PIN salah.");
+    }
+    const clean = (x: unknown, min: number, fallback: number): number =>
+      typeof x === "number" && Number.isFinite(x) && x >= min
+        ? x
+        : fallback;
+    const out: Infer<typeof analyticsParams> = {
+      periodeAnalisis: clean(params.periodeAnalisis, 7, DEFAULT_ANALYTICS_PARAMS.periodeAnalisis),
+      ambangSlowMoving: clean(params.ambangSlowMoving, 1, DEFAULT_ANALYTICS_PARAMS.ambangSlowMoving),
+      ambangDeadStock: clean(params.ambangDeadStock, 1, DEFAULT_ANALYTICS_PARAMS.ambangDeadStock),
+      safetyDays: clean(params.safetyDays, 0, DEFAULT_ANALYTICS_PARAMS.safetyDays),
+      ambangOverstockDays: clean(params.ambangOverstockDays, 7, DEFAULT_ANALYTICS_PARAMS.ambangOverstockDays),
+      biayaSimpanPct: clean(params.biayaSimpanPct, 0, DEFAULT_ANALYTICS_PARAMS.biayaSimpanPct),
+      biayaOrder: clean(params.biayaOrder, 0, DEFAULT_ANALYTICS_PARAMS.biayaOrder),
+      leadTimeDays: clean(params.leadTimeDays, 0, DEFAULT_ANALYTICS_PARAMS.leadTimeDays),
+      leadTimeMaxDays: clean(params.leadTimeMaxDays, 0, DEFAULT_ANALYTICS_PARAMS.leadTimeMaxDays),
+      reviewPeriodDays: clean(params.reviewPeriodDays, 0, DEFAULT_ANALYTICS_PARAMS.reviewPeriodDays),
+      slaJam: clean(params.slaJam, 1, DEFAULT_ANALYTICS_PARAMS.slaJam),
+    };
+
+    const row = await ctx.db
+      .query("appSettings")
+      .withIndex("key", (q) => q.eq("key", "main"))
+      .unique();
+    if (row) {
+      await ctx.db.patch(row._id, { analyticsParams: out });
+    } else {
+      await ctx.db.insert("appSettings", { key: "main", analyticsParams: out });
+    }
+    return out;
   },
 });

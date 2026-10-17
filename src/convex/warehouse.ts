@@ -2926,8 +2926,11 @@ export const getTrendAnalytics = query({
     months: v.optional(v.number()),
     startDate: v.optional(v.number()),
     endDate: v.optional(v.number()),
+    // Pilih series (nama produk) secara eksplisit — pie komposisi warna &
+    // size mengikuti series ini, bukan selalu series teratas.
+    seriesName: v.optional(v.string()),
   },
-  handler: async (ctx, { days, months, startDate, endDate }) => {
+  handler: async (ctx, { days, months, startDate, endDate, seriesName }) => {
     const now = Date.now();
 
     const wibDayStart = (offsetDays: number): number => {
@@ -3096,7 +3099,8 @@ export const getTrendAnalytics = query({
 
     /* ---------- Pie warna & size per series ---------- */
     const seriesKey = (p: { name: string }) => p.name;
-    const seriesTop = topProducts[0]?.name;
+    const seriesTop =
+      seriesName?.trim() || topProducts[0]?.name || undefined;
     const colorMap = new Map<string, { name: string; qty: number }>();
     const sizeMap = new Map<string, { name: string; qty: number }>();
     let pieSeriesQty = 0;
@@ -3204,7 +3208,7 @@ export const getTrendAnalytics = query({
       const idx = SIZE_ORDER_FULL.indexOf(s);
       return idx === -1 ? SIZE_ORDER_FULL.length + s.length : idx;
     };
-    const perSeries = Array.from(seriesSet.entries())
+    const sortedSeries = Array.from(seriesSet.entries())
       .map(([name, s]) => {
         const sizes = Array.from(s.sizeOrder.keys()).sort(
           (a, b) => sizeRankFull(a) - sizeRankFull(b) || a.localeCompare(b),
@@ -3252,8 +3256,15 @@ export const getTrendAnalytics = query({
             : null,
         };
       })
-      .sort((a, b) => b.totalQty - a.totalQty)
-      .slice(0, 30);
+      .sort((a, b) => b.totalQty - a.totalQty);
+    const perSeries = (() => {
+      const top = sortedSeries.slice(0, 30);
+      if (seriesTop) {
+        const chosen = sortedSeries.find((s) => s.name === seriesTop);
+        if (chosen && !top.some((s) => s.name === seriesTop)) top.unshift(chosen);
+      }
+      return top;
+    })();
 
     return {
       periodDays,
@@ -3271,6 +3282,15 @@ export const getTrendAnalytics = query({
       },
       topColors,
       topSizes,
+      // Daftar SEMUA series yang punya keluar di periode ini — untuk
+      // dropdown pemilih series di UI (tidak dibatasi 30).
+      allSeriesNames: Array.from(
+        new Set(
+          saleOutRows
+            .map((m) => productInfo.get(m.productId)?.name)
+            .filter((n): n is string => Boolean(n)),
+        ),
+      ).sort((a, b) => a.localeCompare(b)),
       special: {
         totalQty: specialQty,
         totalCount: specialOutRows.length,

@@ -33,10 +33,12 @@ import {
   AlertTriangle,
   Archive,
   Ban,
+  BadgeCheck,
   Boxes,
   Crown,
   DatabaseZap,
   Flame,
+  Gauge,
   KeyRound,
   Loader2,
   PackagePlus,
@@ -53,7 +55,8 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import type { AnalyticsParams } from "@/lib/analytics";
+import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { toast } from "sonner";
 
@@ -75,8 +78,8 @@ export default function Admin() {
   const { user, isLoading } = useAuth();
   const isSupervisor = user?.warehouseRole === "supervisor";
   const [tab, setTab] = useState<
-    "akun" | "tim" | "kanal" | "supplier" | "katalog"
-  >("akun");
+    "akun" | "tim" | "kanal" | "supplier" | "katalog" | "parameter"
+  >(window.location.hash === "#param-analitik" ? "parameter" : "akun");
 
   if (isLoading) {
     return (
@@ -129,6 +132,12 @@ export default function Admin() {
               Katalog
             </TabsTrigger>
           )}
+          {isSupervisor && (
+            <TabsTrigger value="parameter" className="gap-1.5" id="param-analitik">
+              <Gauge className="size-4" />
+              Parameter Analitik
+            </TabsTrigger>
+          )}
         </TabsList>
       </Tabs>
 
@@ -137,6 +146,7 @@ export default function Admin() {
       {tab === "kanal" && <ChannelTab />}
       {tab === "supplier" && <SupplierTab />}
       {tab === "katalog" && isSupervisor && <CatalogManager />}
+      {tab === "parameter" && isSupervisor && <AnalyticsParamsTab />}
 
       {isSupervisor && <FirestoreSection />}
     </div>
@@ -1589,5 +1599,209 @@ function ProductFormDialog({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/* ===================== Parameter Analitik ===================== */
+
+const PARAM_FIELDS: Array<{
+  key: keyof AnalyticsParams;
+  label: string;
+  hint: string;
+  suffix: string;
+  min: number;
+}> = [
+  {
+    key: "periodeAnalisis",
+    label: "Periode analisis",
+    hint: "Jumlah hari jendela perhitungan rata-rata & tren",
+    suffix: "hari",
+    min: 7,
+  },
+  {
+    key: "ambangSlowMoving",
+    label: "Ambang slow moving",
+    hint: "Tanpa keluar selama harga ini dikata slow",
+    suffix: "hari",
+    min: 1,
+  },
+  {
+    key: "ambangDeadStock",
+    label: "Ambang dead stock",
+    hint: "Tanpa keluar ≥ nilai ini dianggap dead stock",
+    suffix: "hari",
+    min: 1,
+  },
+  {
+    key: "safetyDays",
+    label: "Safety stock fallback",
+    hint: "Daya sampai stok tambahan bila data kurang",
+    suffix: "hari",
+    min: 0,
+  },
+  {
+    key: "ambangOverstockDays",
+    label: "Ambang overstock",
+    hint: "Days of stock melebihi nilai ini → notifikasi",
+    suffix: "hari",
+    min: 7,
+  },
+  {
+    key: "biayaSimpanPct",
+    label: "Biaya penyimpanan",
+    hint: "% biaya simpan per tahun dari nilai persediaan",
+    suffix: "% / tahun",
+    min: 0,
+  },
+  {
+    key: "biayaOrder",
+    label: "Biaya order",
+    hint: "Biaya sekali pesan ke supplier (EOQ)",
+    suffix: "Rp",
+    min: 0,
+  },
+  {
+    key: "leadTimeDays",
+    label: "Lead time rata-rata",
+    hint: "Jeda tanpe supplier sampai barang masuk",
+    suffix: "hari",
+    min: 0,
+  },
+  {
+    key: "leadTimeMaxDays",
+    label: "Lead time maksimum",
+    hint: "Dipakai rumus safety stock (keluar puncak × lead time max)",
+    suffix: "hari",
+    min: 0,
+  },
+  {
+    key: "reviewPeriodDays",
+    label: "Periode review",
+    hint: "Seberapa sering data di OTton review",
+    suffix: "hari",
+    min: 0,
+  },
+  {
+    key: "slaJam",
+    label: "SLA pemrosesan",
+    hint: "Batas jam scan sejak tanggal order",
+    suffix: "jam",
+    min: 1,
+  },
+];
+
+function AnalyticsParamsTab() {
+  const paramsQ = useQuery(api.settings.getAnalyticsParams, {});
+  const save = useMutation(api.settings.saveAnalyticsParams);
+  const [form, setForm] = useState<AnalyticsParams | null>(null);
+  const [pin, setPin] = useState("");
+  const [pinOpen, setPinOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  // Form mengikuti data terbaru sampai pengguna mulai mengedit.
+  useEffect(() => {
+    if (paramsQ && form === null) setForm(paramsQ);
+  }, [paramsQ, form]);
+
+  if (paramsQ === undefined || form === null) {
+    return <Skeleton className="h-64 w-full rounded-2xl" />;
+  }
+
+  const dirty = JSON.stringify(form) !== JSON.stringify(paramsQ);
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await save({ params: form, pin });
+      toast.success("Parameter analitik tersimpan.");
+      setPinOpen(false);
+      setPin("");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Gagal menyimpan parameter.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-sm text-muted-foreground">
+        Parameter ini dipakai semua tab halaman Analitik (threshold dead stock,
+        safety stock, lead time, biaya simpan untuk EOQ & GMROI, dll).
+      </p>
+      <Card className="rounded-2xl border-border/70 card-soft">
+        <CardContent className="grid gap-4 p-4 sm:grid-cols-2">
+          {PARAM_FIELDS.map((f) => (
+            <div key={f.key} className="flex flex-col gap-1">
+              <Label htmlFor={`ap-${f.key}`} className="text-xs font-semibold">
+                {f.label}
+              </Label>
+              <div className="flex items-center gap-2">
+                <Input
+                  id={`ap-${f.key}`}
+                  type="number"
+                  inputMode="numeric"
+                  min={f.min}
+                  className="w-28"
+                  value={String(form[f.key] ?? f.min)}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      [f.key]: Math.max(f.min, Number(e.target.value) || 0),
+                    })
+                  }
+                />
+                <span className="text-xs text-muted-foreground">{f.suffix}</span>
+              </div>
+              <p className="text-[11px] text-muted-foreground">{f.hint}</p>
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+
+      <div className="flex items-center gap-2">
+        <Button
+          disabled={!dirty}
+          onClick={() => setPinOpen(true)}
+          className="gap-2"
+        >
+          <BadgeCheck className="size-4" />
+          Simpan Parameter
+        </Button>
+        <Button
+          variant="ghost"
+          disabled={!dirty}
+          onClick={() => setForm(paramsQ)}
+        >
+          Batal
+        </Button>
+        {dirty && <span className="text-xs text-amber-600">Belum disimpan</span>}
+      </div>
+
+      <Dialog open={pinOpen} onOpenChange={setPinOpen}>
+        <DialogContent className="max-w-xs">
+          <DialogHeader>
+            <DialogTitle>Konfirmasi dengan PIN</DialogTitle>
+          </DialogHeader>
+          <Input
+            type="password"
+            inputMode="numeric"
+            placeholder="PIN atasan"
+            value={pin}
+            onChange={(e) => setPin(e.target.value)}
+          />
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setPinOpen(false)}>
+              Batal
+            </Button>
+            <Button onClick={handleSave} disabled={saving || pin.length < 4}>
+              {saving ? "Menyimpan…" : "Simpan"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
   );
 }

@@ -19,6 +19,7 @@ const StokPage = lazy(() => import("./pages/dashboard/Stok.tsx"));
 const DetailPage = lazy(() => import("./pages/dashboard/Detail.tsx"));
 const RiwayatPage = lazy(() => import("./pages/dashboard/Riwayat.tsx"));
 const LaporanPage = lazy(() => import("./pages/dashboard/Laporan.tsx"));
+const AnalitikPage = lazy(() => import("./pages/dashboard/Analitik.tsx"));
 const AdminPage = lazy(() => import("./pages/dashboard/Admin.tsx"));
 const OpnamePage = lazy(() => import("./pages/dashboard/Opname.tsx"));
 const StockListPage = lazy(() => import("./pages/dashboard/StockList.tsx"));
@@ -153,6 +154,7 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="retur" element={<ReturPage />} />
                 <Route path="defect" element={<DefectPage />} />
                 <Route path="laporan" element={<LaporanPage />} />
+                <Route path="analitik" element={<AnalitikPage />} />
                 <Route path="admin" element={<AdminPage />} />
               </Route>
               <Route path="*" element={<NotFound />} />

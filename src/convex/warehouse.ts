@@ -2755,6 +2755,39 @@ export const deleteProduct = mutation({
   },
 });
 
+/** Daftar produk yang diarsipkan (supervisornya bisa mengaktifkan ulang). */
+export const listArchivedProducts = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireActiveUser(ctx);
+    const all = await ctx.db.query("products").collect();
+    const archived = all.filter((p) => p.archived);
+    return await Promise.all(
+      archived.map(async (p) => {
+        const batches = await ctx.db
+          .query("stockBatches")
+          .withIndex("by_product", (q) => q.eq("productId", p._id))
+          .collect();
+        const stock = batches.reduce((s, b) => s + b.quantity, 0);
+        const stockValue = batches.reduce(
+          (s, b) => s + b.quantity * (b.unitCost ?? 0),
+          0,
+        );
+        return {
+          _id: p._id,
+          code: p.code,
+          name: p.name,
+          color: p.color,
+          size: p.size,
+          unit: p.unit,
+          stock,
+          stockValue,
+        };
+      }),
+    );
+  },
+});
+
 /** Daftar produk yang ditandai mati (untuk halaman katalog). */
 export const listDeadProducts = query({
   args: {},
@@ -2789,7 +2822,7 @@ export const listDeadProducts = query({
   },
 });
 
-/** Hapus (arsip) produk. */
+/** Sembunyikan produk dari katalog & stok (bisa diaktifkan ulang). */
 export const archiveProduct = mutation({
   args: { id: v.id("products") },
   handler: async (ctx, { id }) => {

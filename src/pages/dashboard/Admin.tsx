@@ -42,6 +42,7 @@ import {
   KeyRound,
   Loader2,
   PackagePlus,
+  RotateCcw,
   Pencil,
   PlugZap,
   Plus,
@@ -1284,7 +1285,9 @@ function CatalogManager() {
   const [seeding, setSeeding] = useState(false);
 
   const products = useQuery(api.warehouse.listProducts, {});
+  const archivedProducts = useQuery(api.warehouse.listArchivedProducts, {});
   const archiveProduct = useMutation(api.warehouse.archiveProduct);
+  const restoreProduct = useMutation(api.warehouse.restoreProduct);
   const seedDemoData = useMutation(api.warehouse.seedDemoData);
 
   const filtered = useMemo(() => {
@@ -1421,7 +1424,9 @@ function CatalogManager() {
                     onClick={async () => {
                       try {
                         await archiveProduct({ id: p._id });
-                        toast.success("Produk diarsipkan.");
+                        toast.success(
+                          "Produk diarsipkan — tersembunyi dari katalog & stok. Bisa diaktifkan ulang di bagian Diarsipkan di bawah.",
+                        );
                       } catch {
                         toast.error("Gagal mengarsipkan produk.");
                       }
@@ -1433,6 +1438,60 @@ function CatalogManager() {
               </CardContent>
             </Card>
           ))}
+        </div>
+      )}
+
+      {/* Produk diarsipkan: tersembunyi dari katalog & stok, bisa diaktifkan ulang */}
+      {archivedProducts !== undefined && archivedProducts.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-muted-foreground">
+            <Archive className="size-4" />
+            Diarsipkan ({archivedProducts.length})
+            <span className="font-normal normal-case tracking-normal">
+              — tersembunyi dari katalog & stok aktif
+            </span>
+          </h2>
+          <Card className="rounded-2xl border-border/70 card-soft">
+            <CardContent className="divide-y divide-border/60 p-0">
+              {archivedProducts.map((p) => (
+                <div key={p._id} className="flex items-center gap-3 px-4 py-3">
+                  <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                    <Boxes className="size-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">
+                      {p.name}
+                      {p.color !== "-" && ` · ${p.color}`}
+                      {p.size !== "-" && ` · ${p.size}`}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      <span className="font-mono">{p.code}</span> · stok
+                      diarsipkan: {p.stock} {p.unit} · nilai{" "}
+                      {formatRupiah(Math.round(p.stockValue))}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 gap-1.5 text-xs"
+                    onClick={async () => {
+                      try {
+                        await restoreProduct({ id: p._id as never });
+                        toast.success(
+                          `"${p.name}" diaktifkan kembali — kembali tampil di katalog & stok.`,
+                        );
+                      } catch {
+                        toast.error("Gagal mengaktifkan produk.");
+                      }
+                    }}
+                  >
+                    <RotateCcw className="size-3.5" />
+                    Aktifkan
+                  </Button>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
         </div>
       )}
 

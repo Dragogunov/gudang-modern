@@ -4,6 +4,7 @@ import {
   Boxes,
   ClipboardList,
   Coins,
+  FlaskConical,
   LayoutDashboard,
   QrCode,
   ScanLine,
@@ -83,6 +84,14 @@ export default function Landing() {
               className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90"
             >
               Buka Dashboard
+            </Link>
+            {/* Akses Dashboard R&D dari halaman utama (bukan dari dashboard gudang) */}
+            <Link
+              to="/rnd"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/5 px-3 py-2 text-sm font-semibold text-primary transition-colors hover:bg-primary/10"
+            >
+              <FlaskConical className="size-4" />
+              Dashboard R&D
             </Link>
           </div>
         </div>

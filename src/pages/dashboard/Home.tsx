@@ -12,7 +12,7 @@ import {
   Boxes,
   ClipboardCheck,
   Coins,
-  FlaskConical,
+  ClipboardList,
   Link2,
   PackageOpen,
   Plus,
@@ -123,13 +123,14 @@ export default function Home() {
             Retur Barang
           </Button>
         </Link>
-        <Link to="/dashboard/rnd">
+        {/* Akses Dashboard R&D kini dari halaman utama (Landing), bukan dari sini */}
+        <Link to="/dashboard/riwayat">
           <Button
             variant="outline"
-            className="h-14 w-full flex-col gap-1 rounded-2xl border-primary/40 bg-primary/5 text-xs font-semibold card-soft"
+            className="h-14 w-full flex-col gap-1 rounded-2xl border-border bg-card text-xs font-semibold card-soft"
           >
-            <FlaskConical className="size-5 text-primary" />
-            Dashboard R&D
+            <ClipboardList className="size-5 text-primary" />
+            Riwayat
           </Button>
         </Link>
       </div>

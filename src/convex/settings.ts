@@ -88,7 +88,8 @@ export const verifyPin = mutation({
   },
 });
 
-async function hashPin(pin: string, salt: string): Promise<string> {
+/** Ekspor publik: dipakai modul R&D untuk verifikasi PIN gate/izin. */
+export async function hashPin(pin: string, salt: string): Promise<string> {
   const data = new TextEncoder().encode(`${salt}:${pin}`);
   const key = await crypto.subtle.importKey(
     "raw",

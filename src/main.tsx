@@ -25,10 +25,12 @@ const OpnamePage = lazy(() => import("./pages/dashboard/Opname.tsx"));
 const StockListPage = lazy(() => import("./pages/dashboard/StockList.tsx"));
 const ReturPage = lazy(() => import("./pages/dashboard/Retur.tsx"));
 const DefectPage = lazy(() => import("./pages/dashboard/Defect.tsx"));
-const RndRingkasan = lazy(() => import("./pages/dashboard/RndRingkasan.tsx"));
-const RndPipeline = lazy(() => import("./pages/dashboard/RndPipeline.tsx"));
-const RndProyek = lazy(() => import("./pages/dashboard/RndProyek.tsx"));
-const RndPengaturan = lazy(() => import("./pages/dashboard/RndPengaturan.tsx"));
+// Fungsi RequireAuth dipakai bersama; shell R&D sudah punya guard izin sendiri.
+const RndShell = lazy(() => import("./features/rnd/RndShell.tsx"));
+const RndRingkasan = lazy(() => import("./features/rnd/Ringkasan.tsx"));
+const RndPipeline = lazy(() => import("./features/rnd/Pipeline.tsx"));
+const RndProyek = lazy(() => import("./features/rnd/Proyek.tsx"));
+const RndPengaturan = lazy(() => import("./features/rnd/Pengaturan.tsx"));
 const NotFound = lazy(() => import("./pages/NotFound.tsx"));
 
 // Simple loading fallback for route transitions
@@ -160,12 +162,25 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="laporan" element={<LaporanPage />} />
                 <Route path="analitik" element={<AnalitikPage />} />
                 <Route path="admin" element={<AdminPage />} />
-                {/* Dashboard R&D — Fase 1 */}
-                <Route path="rnd" element={<RndRingkasan />} />
-                <Route path="rnd-pipeline" element={<RndPipeline />} />
-                <Route path="rnd/:productId" element={<RndProyek />} />
-                <Route path="rnd-pengaturan" element={<RndPengaturan />} />
               </Route>
+
+              {/* Dashboard R&D — shell sendiri di /rnd (di LUAR AppShell gudang).
+                  Tombol aksesnya di halaman utama (Landing), bukan di navigasi
+                  dashboard gudang. Rute spesifik /rnd menang atas splat "*". */}
+              <Route
+                path="/rnd"
+                element={
+                  <RequireAuth>
+                    <RndShell />
+                  </RequireAuth>
+                }
+              >
+                <Route index element={<RndRingkasan />} />
+                <Route path="pipeline" element={<RndPipeline />} />
+                <Route path="proyek/:proyekId" element={<RndProyek />} />
+                <Route path="pengaturan" element={<RndPengaturan />} />
+              </Route>
+
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>

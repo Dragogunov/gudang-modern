@@ -62,6 +62,17 @@ const schema = defineSchema(
       // Diblokir oleh atasan: tidak bisa login & sesi aktif ditendang keluar.
       blocked: v.optional(v.boolean()),
       blockedAt: v.optional(v.number()),
+
+      // Peran khusus Dashboard R&D (terpisah dari peran gudang di atas).
+      // undefined => diperlakukan sebagai "viewer" (hanya lihat) di halaman R&D.
+      rndRole: v.optional(
+        v.union(
+          v.literal("admin"),
+          v.literal("rnd"),
+          v.literal("produksi"),
+          v.literal("viewer"),
+        ),
+      ),
     }).index("email", ["email"]), // index for the email. do not remove or modify
 
     // Katalog produk. Kode ini adalah isi barcode/QR dari dashboard cetak resi.
@@ -260,6 +271,202 @@ const schema = defineSchema(
       appliedByName: v.optional(v.string()),
       appliedAt: v.optional(v.number()),
     }).index("by_status", ["status"]),
+
+    /* ---------------------------------------------------------------- */
+    /* DASHBOARD R&D — Fase 1 (Azane)                                    */
+    /* ---------------------------------------------------------------- */
+
+    // Proyek pengembangan produk (series Azane).
+    // Kode produk = SERIES-WARNA-SIZE; series = bagian sebelum "-" pertama.
+    rndProyek: defineTable({
+      nama: v.string(),
+      series: v.string(),
+      kategori: v.union(
+        v.literal("Dress"),
+        v.literal("One Set"),
+        v.literal("Pashmina"),
+        v.literal("Khiban"),
+        v.literal("Lainnya"),
+      ),
+      deskripsi: v.optional(v.string()),
+      pic: v.optional(v.string()), // nama PIC (teks, sederhana untuk Fase 1)
+      tanggalMulai: v.number(),
+      targetRilis: v.optional(v.number()),
+      tahap: v.union(
+        v.literal("Ide"),
+        v.literal("Riset"),
+        v.literal("Desain"),
+        v.literal("Sampel"),
+        v.literal("Revisi"),
+        v.literal("Approval"),
+        v.literal("Produksi"),
+        v.literal("QC"),
+        v.literal("Rilis"),
+        v.literal("Evaluasi"),
+        v.literal("Selesai"),
+        v.literal("Dibatalkan"),
+      ),
+      prioritas: v.union(
+        v.literal("Tinggi"),
+        v.literal("Sedang"),
+        v.literal("Rendah"),
+      ),
+      // Skor ide (input saat pembuatan proyek dari ide).
+      skorDampak: v.optional(v.number()), // 1-5
+      skorKelayakan: v.optional(v.number()), // 1-5
+      skorBiaya: v.optional(v.number()), // 1-5
+      targetHargaJual: v.optional(v.number()),
+      targetHPP: v.optional(v.number()),
+      targetQtyProduksi: v.optional(v.number()),
+      statusGate1: v.optional(
+        v.union(v.literal("Belum"), v.literal("Go"), v.literal("No-Go")),
+      ),
+      statusGate2: v.optional(
+        v.union(v.literal("Belum"), v.literal("Go"), v.literal("No-Go")),
+      ),
+      statusGate3: v.optional(
+        v.union(v.literal("Belum"), v.literal("Go"), v.literal("No-Go")),
+      ),
+      tanggalRilis: v.optional(v.number()),
+      catatan: v.optional(v.string()),
+      tanggalUpdateTahap: v.number(),
+      // Soft delete — proyek tidak benar-benar dihapus.
+      dihapus: v.optional(v.boolean()),
+      createdBy: v.optional(v.id("users")),
+    })
+      .index("by_tahap", ["tahap"])
+      .index("by_series", ["series"])
+      .index("by_pic", ["pic"]),
+
+    // Riwayat perpindahan tahap proyek (audit trail + durasi per tahap).
+    rndRiwayatTahap: defineTable({
+      proyekId: v.id("rndProyek"),
+      dariTahap: v.string(),
+      keTahap: v.string(),
+      tanggal: v.number(),
+      oleh: v.optional(v.string()), // nama user
+      alasanPaksaLanjut: v.optional(v.string()),
+    }).index("by_proyek", ["proyekId", "tanggal"]),
+
+    // Sampel fisik per proyek (versi/revisi).
+    rndSampel: defineTable({
+      proyekId: v.id("rndProyek"),
+      versi: v.number(),
+      konveksi: v.optional(v.string()),
+      tanggalKirim: v.optional(v.number()),
+      tanggalTerima: v.optional(v.number()),
+      biayaSampel: v.optional(v.number()),
+      status: v.union(
+        v.literal("Dikerjakan"),
+        v.literal("Diterima"),
+        v.literal("Revisi"),
+        v.literal("Disetujui"),
+        v.literal("Ditolak"),
+      ),
+      catatanRevisi: v.optional(v.string()),
+      // Foto lampiran (Convex storage) — UI unggah menyusul di fase lanjut.
+      // Bahan (Fase 3): harga bahan terkonfirmasi divalidasi lewat costing.
+      createdBy: v.optional(v.id("users")),
+    }).index("by_proyek", ["proyekId", "versi"]),
+
+    // Versi costing per proyek (HPP dihitung di modul KPI, tidak disimpan).
+    rndCosting: defineTable({
+      proyekId: v.id("rndProyek"),
+      kodeProduk: v.optional(v.string()),
+      konsumsiKainMeter: v.optional(v.number()),
+      hargaPerMeter: v.optional(v.number()),
+      biayaKain: v.optional(v.number()),
+      biayaJahit: v.optional(v.number()),
+      biayaAksesori: v.optional(v.number()),
+      biayaPackaging: v.optional(v.number()),
+      biayaQC: v.optional(v.number()),
+      biayaLain: v.optional(v.number()),
+      hargaJual: v.optional(v.number()),
+      versiCosting: v.number(),
+      tanggal: v.number(),
+      catatan: v.optional(v.string()),
+      createdBy: v.optional(v.id("users")),
+    }).index("by_proyek", ["proyekId", "versiCosting"]),
+
+    // Log aktivitas R&D (satu helper di setiap mutation penting).
+    rndLog: defineTable({
+      waktu: v.number(),
+      userId: v.optional(v.id("users")),
+      userName: v.optional(v.string()),
+      aksi: v.string(),
+      tabel: v.string(),
+      dokumenId: v.optional(v.string()),
+      detail: v.optional(v.string()),
+    }).index("by_waktu", ["waktu"]),
+
+    /* Cache data ERP — HANYA ditulis oleh fungsi internal sinkronisasi. */
+
+    // Baris penjualan mentah dari ERP (Google Sheets).
+    erpPenjualan: defineTable({
+      sumberBaris: v.number(), // nomor baris di sheet (kunci upsert)
+      tanggal: v.string(), // "yyyy-MM-dd" (WIB)
+      idTransaksi: v.optional(v.string()),
+      platform: v.optional(v.string()),
+      noPesanan: v.optional(v.string()),
+      kodeProduk: v.optional(v.string()),
+      namaProduk: v.optional(v.string()),
+      warna: v.optional(v.string()),
+      size: v.optional(v.string()),
+      qty: v.optional(v.number()),
+      hargaJual: v.optional(v.number()),
+      subtotal: v.optional(v.number()),
+      ongkir: v.optional(v.number()),
+      diskon: v.optional(v.number()),
+      totalPenjualan: v.optional(v.number()),
+      hpp: v.optional(v.number()),
+      status: v.optional(v.string()),
+      dihitung: v.boolean(), // aturan hitung di src/convex/lib/erpRules.ts
+    })
+      .index("by_sumberBaris", ["sumberBaris"])
+      .index("by_tanggal", ["tanggal"]),
+
+    // Rekap harian (dihitung ulang dari erpPenjualan yang dihitung=true)
+    // supaya dashboard tidak membaca ribuan baris setiap dibuka.
+    erpAgregatHarian: defineTable({
+      tanggal: v.string(), // "yyyy-MM-dd" (WIB)
+      platform: v.optional(v.string()),
+      series: v.optional(v.string()),
+      kodeProduk: v.optional(v.string()),
+      qty: v.number(),
+      totalPenjualan: v.number(),
+      hpp: v.number(),
+    })
+      .index("by_tanggal", ["tanggal"])
+      .index("by_kodeProduk_tanggal", ["kodeProduk", "tanggal"]),
+
+    // Log hasil sinkronisasi ERP.
+    erpSyncLog: defineTable({
+      waktuMulai: v.number(),
+      waktuSelesai: v.optional(v.number()),
+      status: v.union(v.literal("berhasil"), v.literal("gagal"), v.literal("jalan")),
+      jumlahBaris: v.optional(v.number()),
+      pesanError: v.optional(v.string()),
+      dipicuOleh: v.union(v.literal("cron"), v.literal("manual")),
+    }).index("by_waktuMulai", ["waktuMulai"]),
+
+    // Parameter Dashboard R&D (satu dokumen, key "rnd").
+    rndPengaturan: defineTable({
+      key: v.string(),
+      targetMarginPersen: v.number(), // default 55
+      targetSellThrough14Hari: v.number(), // % default 30
+      targetSellThrough30Hari: v.number(), // % default 55
+      batasRasioRetur: v.number(), // % default 8
+      batasRejectRate: v.number(), // % default 3
+      batasRevisiSampel: v.number(), // versi, default 3
+      batasHariMacetPerTahap: v.number(), // hari, default 14
+      toleransiSelisihHPP: v.number(), // % default 5
+      bobotDampak: v.number(), // default 40
+      bobotKelayakan: v.number(), // default 35
+      bobotBiaya: v.number(), // default 25
+      batasSkorIde: v.number(), // default 3 (Gate 1)
+      toleransiRilis: v.number(), // hari, default 3
+      hariSinkronMundur: v.number(), // hari, default 90
+    }).index("by_key", ["key"]),
   },
   {
     schemaValidation: false,

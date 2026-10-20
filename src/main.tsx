@@ -25,6 +25,10 @@ const OpnamePage = lazy(() => import("./pages/dashboard/Opname.tsx"));
 const StockListPage = lazy(() => import("./pages/dashboard/StockList.tsx"));
 const ReturPage = lazy(() => import("./pages/dashboard/Retur.tsx"));
 const DefectPage = lazy(() => import("./pages/dashboard/Defect.tsx"));
+const RndRingkasan = lazy(() => import("./pages/dashboard/RndRingkasan.tsx"));
+const RndPipeline = lazy(() => import("./pages/dashboard/RndPipeline.tsx"));
+const RndProyek = lazy(() => import("./pages/dashboard/RndProyek.tsx"));
+const RndPengaturan = lazy(() => import("./pages/dashboard/RndPengaturan.tsx"));
 const NotFound = lazy(() => import("./pages/NotFound.tsx"));
 
 // Simple loading fallback for route transitions
@@ -156,6 +160,11 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="laporan" element={<LaporanPage />} />
                 <Route path="analitik" element={<AnalitikPage />} />
                 <Route path="admin" element={<AdminPage />} />
+                {/* Dashboard R&D — Fase 1 */}
+                <Route path="rnd" element={<RndRingkasan />} />
+                <Route path="rnd-pipeline" element={<RndPipeline />} />
+                <Route path="rnd/:productId" element={<RndProyek />} />
+                <Route path="rnd-pengaturan" element={<RndPengaturan />} />
               </Route>
               <Route path="*" element={<NotFound />} />
             </Routes>

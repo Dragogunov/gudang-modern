@@ -12,6 +12,7 @@ import {
   Boxes,
   ClipboardCheck,
   Coins,
+  FlaskConical,
   Link2,
   PackageOpen,
   Plus,
@@ -103,7 +104,7 @@ export default function Home() {
           </Button>
         </Link>
       </div>
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <Link to="/dashboard/opname">
           <Button
             variant="outline"
@@ -122,13 +123,13 @@ export default function Home() {
             Retur Barang
           </Button>
         </Link>
-        <Link to="/dashboard/admin">
+        <Link to="/dashboard/rnd">
           <Button
             variant="outline"
-            className="h-14 w-full flex-col gap-1 rounded-2xl border-border bg-card text-xs font-semibold card-soft"
+            className="h-14 w-full flex-col gap-1 rounded-2xl border-primary/40 bg-primary/5 text-xs font-semibold card-soft"
           >
-            <Settings className="size-5 text-primary" />
-            Pengaturan
+            <FlaskConical className="size-5 text-primary" />
+            Dashboard R&D
           </Button>
         </Link>
       </div>

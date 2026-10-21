@@ -24,11 +24,15 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Factory, FlaskConical, History, Link2, Microscope, Plus, Timer } from "lucide-react";
-import { useState } from "react";
+import type { Id } from "@/convex/_generated/dataModel";
+import { Factory, FlaskConical, History, Link2, Microscope, Plus, Printer, Timer, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 import { toast } from "sonner";
 import { useMutation, useQuery } from "convex/react";
+import { ImageUpload } from "@/components/ImageUpload";
+import { makeBatchQrDataUrl } from "@/lib/warehouse";
+import ChatProyek from "./ChatProyek";
 
 function rupiah(n: number | undefined | null): string {
   if (n === undefined || n === null) return "-";
@@ -59,6 +63,146 @@ function hitungCostingHpp(v: any): { hppTotal: number; marginPersen: number } {
   const marginPersen =
     v.hargaJual && v.hargaJual > 0 ? ((v.hargaJual - hpp) / v.hargaJual) * 100 : 0;
   return { hppTotal: hpp, marginPersen };
+}
+
+/**
+ * Dialog foto lampiran sampel (maks 3) — komponen ImageUpload gudang
+ * dipakai ulang (upload + kompresi otomatis); mutation hanya menyimpan
+ * daftar storageId.
+ */
+function DialogFotoSampel({
+  sampel,
+  onClose,
+}: {
+  sampel: any;
+  onClose: () => void;
+}) {
+  const simpan = useMutation((api as any).rnd.proyek.setFotoSampel as any);
+  const [ids, setIds] = useState<string[]>(sampel.photos ?? []);
+
+  function tambah(storageId: Id<"_storage">) {
+    if (ids.length >= 3) {
+      toast.error("Maksimal 3 foto per sampel.");
+      return;
+    }
+    setIds([...ids, String(storageId)]);
+  }
+
+  async function simpankan() {
+    try {
+      await simpan({ sampelId: sampel._id, photos: ids as any });
+      toast.success("Foto sampel tersimpan.");
+      onClose();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Gagal menyimpan foto.");
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Foto sampel versi {sampel.versi}</DialogTitle>
+        </DialogHeader>
+        <p className="text-sm text-muted-foreground">
+          Maksimal 3 foto — kualitas jahitan, kancing, atau masalah lain.
+          Foto terkompresi otomatis (hemat kuota storage).
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {(sampel.fotoUrls ?? []).map((u: string, i: number) => (
+            <img key={u + i} src={u} alt={"foto " + (i + 1)} className="size-24 rounded-xl border border-border/60 object-cover" />
+          ))}
+        </div>
+        <ImageUpload label={"Foto " + (ids.length + 1)} onUploaded={(id) => tambah(id)} onCleared={() => {}} />
+        <p className="text-[11px] text-muted-foreground">
+          {ids.length} foto terpilih (tersimpan saat tombol Simpan ditekan).
+        </p>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Batal</Button>
+          <Button onClick={() => void simpankan()}>Simpan foto</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * Label QR sampel R&D (Fase 3) — isi QR = URL halaman proyek ini dengan
+ * parameter versi sampel; pola cetak BatchLabelSheet gudang dipakai ulang.
+ */
+function LabelQrSampel({
+  proyekId,
+  proyekNama,
+  versi,
+  onClose,
+}: {
+  proyekId: string;
+  proyekNama: string;
+  versi: number;
+  onClose: () => void;
+}) {
+  const [qr, setQr] = useState("");
+  const payload = useMemo(() => {
+    if (typeof window === "undefined") return "";
+    return `${window.location.origin}/rnd/proyek/${proyekId}?sampel=${versi}`;
+  }, [proyekId, versi]);
+
+  useEffect(() => {
+    let alive = true;
+    if (!payload) return;
+    makeBatchQrDataUrl(payload, 200)
+      .then((url) => {
+        if (alive) setQr(url);
+      })
+      .catch(() => toast.error("Gagal menghasilkan QR."));
+    return () => {
+      alive = false;
+    };
+  }, [payload]);
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[92vh] overflow-y-auto rounded-2xl sm:max-w-md print-sheet-host">
+        <DialogHeader className="print:hidden">
+          <DialogTitle>Label QR sampel</DialogTitle>
+        </DialogHeader>
+        <div className="print:hidden flex items-center justify-center rounded-xl border border-dashed border-border/60 p-4">
+          {qr ? <img src={qr} alt="QR sampel" className="rounded bg-white p-2" /> : <Skeleton className="size-40" />}
+        </div>
+        <div className="print:hidden text-xs text-muted-foreground">
+          <p>
+            Isi QR: <span className="font-mono font-semibold">{payload}</span>
+          </p>
+          <p className="mt-1">
+            Scan membuka halaman proyek ini (versi sampel {versi}) — hanya bisa
+            dibuka pengguna berizin R&D di browser terdaftar.
+          </p>
+        </div>
+        {/* Area cetak */}
+        <div className="hidden print:block" aria-hidden={false}>
+          <div className="lbl flex items-center gap-2">
+            {qr && <img src={qr} alt="" className="lbl-qr" referrerPolicy="no-referrer" />}
+            <div className="lbl-text">
+              <p className="lbl-name">{proyekNama}</p>
+              <p className="lbl-variant">Sampel versi {versi} · R&D Azane</p>
+            </div>
+          </div>
+        </div>
+        <div className="print:hidden flex justify-end gap-2">
+          <Button
+            className="gap-2"
+            disabled={!qr}
+            onClick={() => window.print()}
+          >
+            <Printer className="size-4" /> Cetak
+          </Button>
+          <Button variant="ghost" onClick={onClose}>
+            <X className="size-4" /> Tutup
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 export default function Proyek() {
@@ -101,6 +245,9 @@ export default function Proyek() {
   });
   const [pin, setPin] = useState("");
   const [putusData, setPutusData] = useState<{ id: string; setuju: boolean; gate: string } | null>(null);
+  // Fase 3: dialog foto sampel & label QR sampel.
+  const [fotoSampel, setFotoSampel] = useState<any | null>(null);
+  const [qrSampel, setQrSampel] = useState<number | null>(null); // versi
   // Evaluasi gate (server) — hanya ditarik saat dialog putusan terbuka.
   const evaluasi = useQuery(
     (api as any).rnd.proyek.evaluasiGate,
@@ -357,6 +504,41 @@ export default function Proyek() {
                         "{s.catatanRevisi}"
                       </p>
                     )}
+                    {/* Fase 3: foto lampiran + label QR sampel */}
+                    {(s.fotoUrls ?? []).length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {(s.fotoUrls ?? []).map((u: string, i: number) => (
+                          <a key={u + i} href={u} target="_blank" rel="noreferrer">
+                            <img
+                              src={u}
+                              alt={"foto sampel " + (i + 1)}
+                              className="size-14 rounded-lg border border-border/60 object-cover transition-transform hover:scale-105"
+                            />
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                    <div className="mt-2 flex gap-1">
+                      {bolehEdit && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 gap-1 px-2 text-[11px] text-muted-foreground"
+                          onClick={() => setFotoSampel(s)}
+                        >
+                          <Plus className="size-3" />
+                          Foto ({(s.photos ?? []).length}/3)
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 gap-1 px-2 text-[11px] text-muted-foreground"
+                        onClick={() => setQrSampel(s.versi)}
+                      >
+                        <Printer className="size-3" /> QR
+                      </Button>
+                    </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <Badge variant={s.status === "Disetujui" ? "default" : s.status === "Ditolak" ? "destructive" : "secondary"}>
@@ -584,6 +766,22 @@ export default function Proyek() {
           )}
         </CardContent>
       </Card>
+
+      {/* Bawah: dialog foto & QR sampel (Fase 3) */}
+      {fotoSampel && (
+        <DialogFotoSampel sampel={fotoSampel} onClose={() => setFotoSampel(null)} />
+      )}
+      {qrSampel !== null && (
+        <LabelQrSampel
+          proyekId={String(proyek._id)}
+          proyekNama={proyek.nama}
+          versi={qrSampel}
+          onClose={() => setQrSampel(null)}
+        />
+      )}
+
+      {/* Utas diskusi proyek (Fase 3) */}
+      <ChatProyek proyekId={String(proyek._id)} />
 
       {/* Riwayat */}
       <Card className="card-soft">

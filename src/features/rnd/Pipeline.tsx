@@ -4,6 +4,8 @@
  * (diputus atasan dengan PIN). Editor boleh mengusulkan gate.
  */
 import { api } from "@/convex/_generated/api";
+import { Lightbulb, Trash2 } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useRndAkses } from "./RndShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -53,6 +55,20 @@ export default function Pipeline() {
   const buat = useMutation((api as any).rnd.proyek.buatProyek);
   const pindah = useMutation((api as any).rnd.proyek.pindahTahap);
   const usul = useMutation((api as any).rnd.proyek.usulGate);
+
+  // Fase 3: gudang ide & riset — backlog sebelum jadi proyek.
+  const ideList = useQuery((api as any).rnd.research.listIde, {}) as any[] | undefined;
+  const tambahIde = useMutation((api as any).rnd.research.tambahIde as any);
+  const ubahStatusIde = useMutation((api as any).rnd.research.ubahStatusIde as any);
+  const jadikanProyek = useMutation((api as any).rnd.research.jadikanProyek as any);
+  const hapusIde = useMutation((api as any).rnd.research.hapusIde as any);
+  const [ideJudul, setIdeJudul] = useState("");
+  const [ideSumber, setIdeSumber] = useState("internal");
+  const [ideCatatan, setIdeCatatan] = useState("");
+  const [padanan, setPadanan] = useState<any | null>(null);
+  const [padSeries, setPadSeries] = useState("");
+  const [padKategori, setPadKategori] = useState("Lainnya");
+  const [padPrioritas, setPadPrioritas] = useState("Sedang");
 
   const [terbuka, setTerbuka] = useState(false);
   const [series, setSeries] = useState("");
@@ -347,6 +363,244 @@ export default function Pipeline() {
           .
         </p>
       )}
+
+      {/* Gudang Ide & Riset (Fase 3) — backlog sebelum jadi proyek */}
+      <div className="mt-2">
+        <div className="flex items-center gap-1.5">
+          <Lightbulb className="size-4 text-amber-500" />
+          <h2 className="text-base font-semibold tracking-tight">Gudang Ide &amp; Riset</h2>
+          <Badge variant="secondary" className="text-[10px]">
+            {(ideList ?? []).filter((i) => i.status === "Ide" || i.status === "Riset").length} tertunda
+          </Badge>
+        </div>
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          Ide layak dipadankan jadi proyek (masuk kanban tahap Ide); tidak layak
+          diberi status Dibuang — tetap jadi riwayat.
+        </p>
+
+        {bolehEdit && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl bg-muted/40 p-2.5">
+            <Input
+              className="h-8 min-w-40 flex-1"
+              placeholder="Judul ide (mis. Dress pashmina lengan bolong)"
+              value={ideJudul}
+              onChange={(e) => setIdeJudul(e.target.value)}
+            />
+            <select
+              aria-label="Sumber ide"
+              className="h-8 rounded-md border border-input bg-transparent px-2 text-xs"
+              value={ideSumber}
+              onChange={(e) => setIdeSumber(e.target.value)}
+            >
+              {["internal", "retur", "ulasan", "tren", "lainnya"].map((s) => (
+                <option key={s} value={s}>sumber: {s}</option>
+              ))}
+            </select>
+            <Input
+              className="h-8 w-52"
+              placeholder="Catatan singkat (opsional)"
+              value={ideCatatan}
+              onChange={(e) => setIdeCatatan(e.target.value)}
+            />
+            <Button
+              size="sm"
+              className="gap-1"
+              disabled={!ideJudul.trim()}
+              onClick={() =>
+                void tambahIde({
+                  judul: ideJudul,
+                  sumber: ideSumber,
+                  catatan: ideCatatan.trim() || undefined,
+                })
+                  .then(() => {
+                    toast.success("Ide dicatat di gudang ide.");
+                    setIdeJudul("");
+                    setIdeCatatan("");
+                  })
+                  .catch((e: any) =>
+                    toast.error(e instanceof Error ? e.message : "Gagal menyimpan ide."),
+                  )
+              }
+            >
+              + Ide
+            </Button>
+          </div>
+        )}
+
+        {ideList === undefined ? (
+          <Skeleton className="mt-3 h-32 rounded-2xl" />
+        ) : ideList.length === 0 ? (
+          <p className="mt-3 text-xs text-muted-foreground">Gudang ide masih kosong.</p>
+        ) : (
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            {ideList.map((i) => (
+              <div
+                key={i._id}
+                className={
+                  "rounded-xl border p-3 " +
+                  (i.status === "Dipakai"
+                    ? "border-emerald-500/40 bg-emerald-500/5"
+                    : i.status === "Dibuang"
+                      ? "border-border/40 opacity-60"
+                      : "border-border/60")
+                }
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold">{i.judul}</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      sumber: {i.sumber || "internal"}
+                      {i.proyekId ? " · proyek dibuat ✓" : ""}
+                    </p>
+                    {i.catatan && (
+                      <p className="mt-1 text-xs text-muted-foreground">{i.catatan}</p>
+                    )}
+                  </div>
+                  <Badge
+                    variant="outline"
+                    className={
+                      i.status === "Dipakai"
+                        ? "border-emerald-500/40 text-emerald-700 dark:text-emerald-400"
+                        : ""
+                    }
+                  >
+                    {i.status}
+                  </Badge>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  {bolehEdit && (i.status === "Ide" || i.status === "Riset") && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 gap-1 px-2 text-[11px]"
+                      onClick={() => {
+                        setPadanan(i);
+                        setPadSeries("");
+                        setPadKategori("Lainnya");
+                        setPadPrioritas("Sedang");
+                      }}
+                    >
+                      Jadikan proyek
+                    </Button>
+                  )}
+                  {bolehEdit && i.status === "Ide" && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 gap-1 px-2 text-[11px] text-muted-foreground"
+                      onClick={() =>
+                        void ubahStatusIde({ ideId: i._id, status: "Riset" })
+                          .then(() => toast.success("Ide masuk tahap riset."))
+                          .catch((e: any) =>
+                            toast.error(e instanceof Error ? e.message : "Gagal."),
+                          )
+                      }
+                    >
+                      Mulai riset
+                    </Button>
+                  )}
+                  {bolehEdit && (i.status === "Ide" || i.status === "Riset") && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 gap-1 px-2 text-[11px] text-muted-foreground"
+                      onClick={() =>
+                        void ubahStatusIde({ ideId: i._id, status: "Dibuang" })
+                          .then(() => toast.success("Ide dibuang (riwayat tersimpan)."))
+                          .catch((e: any) =>
+                            toast.error(e instanceof Error ? e.message : "Gagal."),
+                          )
+                      }
+                    >
+                      Buang
+                    </Button>
+                  )}
+                  {atasan && i.status !== "Dipakai" && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 px-2 text-[11px] text-muted-foreground"
+                      aria-label="Hapus ide"
+                      onClick={() =>
+                        void hapusIde({ ideId: i._id })
+                          .then(() => toast.success("Ide dihapus."))
+                          .catch((e: any) =>
+                            toast.error(e instanceof Error ? e.message : "Gagal."),
+                          )
+                      }
+                    >
+                      <Trash2 className="size-3" />
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Dialog padankan ide → proyek */}
+      <Dialog open={padanan !== null} onOpenChange={(o) => !o && setPadanan(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Jadikan proyek: {padanan?.judul}</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            Proyek baru dibuat dari ide ini (tahap Ide) — jalur & audit yang
+            sama dengan tombol "Proyek baru".
+          </p>
+          <div className="grid grid-cols-2 gap-3">
+            <Input
+              placeholder="Series (mis. KRN)"
+              value={padSeries}
+              onChange={(e) => setPadSeries(e.target.value)}
+            />
+            <select
+              aria-label="Kategori"
+              className="h-10 rounded-md border border-input bg-transparent px-3 text-sm"
+              value={padKategori}
+              onChange={(e) => setPadKategori(e.target.value)}
+            >
+              {["Dress", "One Set", "Pashmina", "Khiban", "Lainnya"].map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+            </select>
+            <select
+              aria-label="Prioritas"
+              className="h-10 rounded-md border border-input bg-transparent px-3 text-sm"
+              value={padPrioritas}
+              onChange={(e) => setPadPrioritas(e.target.value)}
+            >
+              {["Tinggi", "Sedang", "Rendah"].map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+            </select>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPadanan(null)}>Batal</Button>
+            <Button
+              disabled={!padSeries.trim()}
+              onClick={() =>
+                void jadikanProyek({
+                  ideId: padanan._id,
+                  series: padSeries,
+                  kategori: padKategori,
+                  prioritas: padPrioritas,
+                })
+                  .then(() => {
+                    toast.success("Proyek dibuat dari ide — cek kanban tahap Ide.");
+                    setPadanan(null);
+                  })
+                  .catch((e: any) =>
+                    toast.error(e instanceof Error ? e.message : "Gagal membuat proyek."),
+                  )
+              }
+            >
+              Buat proyek
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

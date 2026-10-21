@@ -61,10 +61,21 @@ export const getProyek = query({
       .withIndex("by_proyek", (q: any) => q.eq("proyekId", a.id))
       .order("desc")
       .take(20);
-    const sampel = await ctx.db
+    const sampelRaw = (await ctx.db
       .query("rnd_sampel")
       .withIndex("by_proyek", (q: any) => q.eq("proyekId", a.id))
-      .collect();
+      .collect()) as Doc<"rnd_sampel">[];
+    // Fase 3: lampirkan URL foto (Convex storage) pada tiap sampel.
+    const sampel = await Promise.all(
+      sampelRaw.map(async (s) => ({
+        ...s,
+        fotoUrls: s.photos
+          ? (await Promise.all(
+              s.photos.map((pid) => (ctx as any).storage.getUrl(pid)),
+            )).filter(Boolean)
+          : [],
+      })),
+    );
     const produksi = (await ctx.db
       .query("rnd_produksi")
       .withIndex("by_proyek", (q: any) => q.eq("proyekId", a.id))
@@ -110,34 +121,29 @@ export const getProyek = query({
   },
 });
 
-/** Buat proyek baru (izin edit / atasan). */
-export const buatProyek = mutation({
-  args: {
-    nama: v.string(),
-    series: v.string(),
-    kategori: v.union(
-      v.literal("Dress"),
-      v.literal("One Set"),
-      v.literal("Pashmina"),
-      v.literal("Khiban"),
-      v.literal("Lainnya"),
-    ),
-    deskripsi: v.optional(v.string()),
-    pic: v.optional(v.string()),
-    targetRilis: v.optional(v.number()),
-    prioritas: v.union(
-      v.literal("Tinggi"),
-      v.literal("Sedang"),
-      v.literal("Rendah"),
-    ),
-    targetHargaJual: v.optional(v.number()),
-    targetHPP: v.optional(v.number()),
-    skorDampak: v.optional(v.number()),
-    skorKelayakan: v.optional(v.number()),
-    skorBiaya: v.optional(v.number()),
+/**
+ * Logika inti buat proyek — diekspor supaya Fase 3 (gudang ide → jadikan
+ * proyek) memakai jalur berikut: satu aturan validasi & audit trail.
+ * Mutation buatProyek hanya membungkus cek izin di luar sini.
+ */
+export async function insertProyekCore(
+  ctx: Ctx,
+  user: Doc<"users">,
+  a: {
+    nama: string;
+    series: string;
+    kategori: "Dress" | "One Set" | "Pashmina" | "Khiban" | "Lainnya";
+    deskripsi?: string;
+    pic?: string;
+    targetRilis?: number;
+    prioritas: "Tinggi" | "Sedang" | "Rendah";
+    targetHargaJual?: number;
+    targetHPP?: number;
+    skorDampak?: number;
+    skorKelayakan?: number;
+    skorBiaya?: number;
   },
-  handler: async (ctx: Ctx, a) => {
-    const user = await requireRndEdit(ctx);
+): Promise<Id<"rnd_proyek">> {
     if (!a.nama.trim()) throw new Error("Nama proyek wajib diisi.");
     if (!a.series.trim()) throw new Error("Series wajib diisi.");
     for (const s of [a.skorDampak, a.skorKelayakan, a.skorBiaya]) {
@@ -175,6 +181,37 @@ export const buatProyek = mutation({
     });
     await catatLog(ctx, user, "buat", "rnd_proyek", String(id), a.nama);
     return id;
+}
+
+/** Buat proyek baru (izin edit / atasan) — menyumpah logika insertProyekCore. */
+export const buatProyek = mutation({
+  args: {
+    nama: v.string(),
+    series: v.string(),
+    kategori: v.union(
+      v.literal("Dress"),
+      v.literal("One Set"),
+      v.literal("Pashmina"),
+      v.literal("Khiban"),
+      v.literal("Lainnya"),
+    ),
+    deskripsi: v.optional(v.string()),
+    pic: v.optional(v.string()),
+    targetRilis: v.optional(v.number()),
+    prioritas: v.union(
+      v.literal("Tinggi"),
+      v.literal("Sedang"),
+      v.literal("Rendah"),
+    ),
+    targetHargaJual: v.optional(v.number()),
+    targetHPP: v.optional(v.number()),
+    skorDampak: v.optional(v.number()),
+    skorKelayakan: v.optional(v.number()),
+    skorBiaya: v.optional(v.number()),
+  },
+  handler: async (ctx: Ctx, a) => {
+    const user = await requireRndEdit(ctx);
+    return await insertProyekCore(ctx, user, a);
   },
 });
 
@@ -543,6 +580,25 @@ export const tambahSampel = mutation({
     });
     await catatLog(ctx, user, "tambah", "rnd_sampel", String(id));
     return id;
+  },
+});
+
+/**
+ * Set foto lampiran sampel (maks 3) — izin edit. File diupload lewat
+ * generateUploadUrl (komponen ImageUpload gudang yang dipakai ulang);
+ * mutation ini hanya menyimpan daftar storageId.
+ */
+export const setFotoSampel = mutation({
+  args: {
+    sampelId: v.id("rnd_sampel"),
+    photos: v.array(v.id("_storage")),
+  },
+  handler: async (ctx: Ctx, a) => {
+    const user = await requireRndEdit(ctx);
+    if (a.photos.length > 3)
+      throw new Error("Maksimal 3 foto per sampel.");
+    await ctx.db.patch(a.sampelId, { photos: a.photos.length ? a.photos : undefined });
+    await catatLog(ctx, user, "set_foto", "rnd_sampel", String(a.sampelId), `${a.photos.length} foto`);
   },
 });
 

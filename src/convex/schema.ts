@@ -377,7 +377,9 @@ const schema = defineSchema(
         v.literal("Ditolak"),
       ),
       catatanRevisi: v.optional(v.string()),
-      // Foto lampiran (Convex storage) — Fase 3 (ikut mekanisme foto produk).
+      // Foto lampiran sampel (Convex storage, maks 3) — Fase 3,
+      // memakai mekanisme upload + kompresi yang sama dengan foto gudang.
+      photos: v.optional(v.array(v.id("_storage"))),
       createdBy: v.optional(v.id("users")),
     }).index("by_proyek", ["proyekId", "versi"]),
 
@@ -449,6 +451,44 @@ const schema = defineSchema(
       waktuBuka: v.number(),
       kadaluarsaWaktu: v.number(),
     }).index("by_user", ["userId"]),
+
+    /* FASE 3 — kolaborasi & riset */
+
+    // Utas chat per proyek — tabel sendiri (bukan menambah kolom ke
+    // chatMessages gudang, sesi keputusan §5.7): komponen UI menyusul.
+    rnd_chat: defineTable({
+      proyekId: v.id("rnd_proyek"),
+      authorId: v.id("users"),
+      authorNama: v.optional(v.string()),
+      body: v.string(),
+      mentions: v.optional(v.array(v.id("users"))), // id user yang di-tag
+      createdAt: v.number(),
+    }).index("by_proyek", ["proyekId", "createdAt"]),
+
+    // Gudang ide & riset (Fase 3): backlog sumber penambahan proyek.
+    // Ide layak jadi proyek → status "Dipakai" + proyekId terisi.
+    rnd_research: defineTable({
+      judul: v.string(),
+      catatan: v.optional(v.string()),
+      sumber: v.optional(
+        v.union(
+          v.literal("internal"),
+          v.literal("retur"), // masukan dari riwayat retur gudang
+          v.literal("ulasan"),
+          v.literal("tren"),
+          v.literal("lainnya"),
+        ),
+      ),
+      status: v.union(
+        v.literal("Ide"),
+        v.literal("Riset"),
+        v.literal("Dipakai"),
+        v.literal("Dibuang"),
+      ),
+      proyekId: v.optional(v.id("rnd_proyek")), // terisi saat dipadankan
+      tanggalUpdate: v.number(),
+      createdBy: v.optional(v.id("users")),
+    }).index("by_status", ["status"]),
 
     // Log aktivitas R&D (helper di setiap mutation penting).
     rnd_log: defineTable({

@@ -426,6 +426,30 @@ const schema = defineSchema(
       createdBy: v.optional(v.id("users")),
     }).index("by_proyek", ["proyekId"]),
 
+    /* GERBANG R&D — login kedua yang terpisah dari akun gudang.
+       Satu dokumen (key "rnd") menyimpan hash Kode Masuk R&D (PBKDF2,
+       algoritma yg sama dengan PIN atasan), pembatas percobaan, dan
+       info perubahan. Bila aktif=true, semua pengguna (termasuk atasan)
+       harus membuka gerbang dengan kode ini sebelum menulis di R&D. */
+    rnd_kunci: defineTable({
+      key: v.string(), // "rnd"
+      aktif: v.boolean(),
+      kodeHash: v.optional(v.string()), // PBKDF2 (settings.hashPin)
+      kodeSalt: v.optional(v.string()),
+      percobaan: v.number(), // gagal beruntun sejak sukses terakhir
+      blokSampai: v.optional(v.number()), // kunci sementara usai 5 gagal
+      diubahNama: v.optional(v.string()),
+      diubahWaktu: v.optional(v.number()),
+    }).index("by_key", ["key"]),
+
+    // Sesi gerbang: satu baris per pembukaan kode (kedaluarsa 12 jam).
+    // Tidak menyimpan kode — hanya fakta bahwa sesi valid per user.
+    rnd_sesiLogin: defineTable({
+      userId: v.id("users"),
+      waktuBuka: v.number(),
+      kadaluarsaWaktu: v.number(),
+    }).index("by_user", ["userId"]),
+
     // Log aktivitas R&D (helper di setiap mutation penting).
     rnd_log: defineTable({
       waktu: v.number(),

@@ -8,6 +8,7 @@
  */
 import { getAuthUserId } from "@convex-dev/auth/server";
 import type { Doc, Id } from "../_generated/dataModel";
+import { pastikanGerbangTerbuka } from "./gerbangData";
 
 export type Ctx = { db: any };
 
@@ -47,20 +48,32 @@ export async function requireRndLihat(ctx: Ctx): Promise<Doc<"users">> {
   return user;
 }
 
-/** Untuk tulis (input proyek/sampel/costing): izin "edit" atau atasan. */
+/**
+ * Untuk tulis (input proyek/sampel/costing): izin "edit" atau atasan,
+ * PLUS gerbang kode R&D harus terbuka (login kedua, khusus R&D).
+ */
 export async function requireRndEdit(ctx: Ctx): Promise<Doc<"users">> {
   const user = await requireLogin(ctx);
   const akses = aksesRnd(user);
   if (akses !== "edit" && akses !== "penuh")
     throw new Error("Akses ditolak: butuh izin edit atau atasan.");
+  await pastikanGerbangTerbuka(ctx, user);
   return user;
 }
 
-/** Untuk aksi penuh (gate, pengaturan, sinkron ERP, kelola izin tim): atasan. */
-export async function requireRndAtasan(ctx: Ctx): Promise<Doc<"users">> {
+/**
+ * Untuk aksi penuh (gate, pengaturan, sinkron ERP, kelola izin tim):
+ * atasan + gerbang kode R&D terbuka.
+ * lewati=true: hanya untuk mengelola kode gerbang itu sendiri.
+ */
+export async function requireRndAtasan(
+  ctx: Ctx,
+  opsi?: { lewatiGerbang?: boolean },
+): Promise<Doc<"users">> {
   const user = await requireLogin(ctx);
   if (user.warehouseRole !== "supervisor")
     throw new Error("Akses ditolak: hanya atasan.");
+  await pastikanGerbangTerbuka(ctx, user, opsi?.lewatiGerbang === true);
   return user;
 }
 

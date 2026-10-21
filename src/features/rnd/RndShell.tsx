@@ -3,6 +3,7 @@
  * RequireAuth yang sama, tapi navigasi sub-grup sendiri. Halaman R&D
  * tidak lagi tampil di bottom-nav gudang (dilindungi persyaratan lampiran).
  */
+import { api } from "@/convex/_generated/api";
 import { useAuth } from "@/hooks/use-auth";
 import { Logo } from "@/components/Logo";
 import { Badge } from "@/components/ui/badge";
@@ -13,6 +14,7 @@ import {
   FlaskConical,
   Gauge,
   LayoutDashboard,
+  Lock,
   LogOut,
   RefreshCw,
   Settings,
@@ -20,6 +22,8 @@ import {
 import { useEffect } from "react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router";
 import { toast } from "sonner";
+import { useMutation, useQuery } from "convex/react";
+import Gerbang from "./Gerbang";
 
 const nav = [
   { to: "/rnd", label: "Ringkasan", icon: LayoutDashboard, end: true },
@@ -58,6 +62,12 @@ export default function RndShell() {
   const navigate = useNavigate();
   const { izin, atasan } = useRndAkses();
 
+  // GERBANG (login kedua khusus R&D) bila atasan mengaktifkan Kode Masuk.
+  const gerbang = useQuery((api as any).rnd.gerbang.statusGerbang, {}) as
+    | { kodeAktif: boolean; sudahBuka: boolean; kadaluarsa?: number; diubahNama?: string; diubahWaktu?: number }
+    | undefined;
+  const tutupGerbang = useMutation((api as any).rnd.gerbang.tutupGerbang as any);
+
   // Pengguna tanpa izin R&D ditendang keluar dari area ini.
   useEffect(() => {
     if (user && izin === "tanpa") {
@@ -75,6 +85,21 @@ export default function RndShell() {
   }
 
   if (izin === "tanpa") return null;
+
+  // Gerbang aktif & sesi belum terbuka → tampilkan layar kode masuk
+  // (mengganti seluruh shell; isi R&D tidak dirender sama sekali).
+  if (gerbang?.kodeAktif && !gerbang.sudahBuka) {
+    return <Gerbang />;
+  }
+
+  async function kunciGerbang() {
+    try {
+      await tutupGerbang({});
+      toast.success("R&D dikunci — masukkan kode lagi untuk masuk.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Gagal mengunci.");
+    }
+  }
 
   async function keluar() {
     await signOut();
@@ -104,9 +129,31 @@ export default function RndShell() {
                 <Logo className="size-4" /> Gudang
               </Button>
             </Link>
+            {/* Gerbang aktif: tombol Kunci menutup sesi kode (login kedua). */}
+            {gerbang?.kodeAktif && (
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Kunci R&D"
+                title={
+                  gerbang.kadaluarsa
+                    ? `Sesi terbuka sampai ${new Date(gerbang.kadaluarsa).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" })} WIB — klik untuk kunci sekarang`
+                    : "Sesi terbuka — klik untuk kunci"
+                }
+                onClick={() => void kunciGerbang()}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <Lock className="size-4 text-emerald-600 dark:text-emerald-400" />
+              </Button>
+            )}
             <Badge variant="secondary" className="hidden sm:inline-flex">
               {atasan ? "Atasan" : izin === "edit" ? "Editor" : "Lihat"}
             </Badge>
+            <Link to="/rnd/pengaturan" className="hidden sm:block">
+              <Button variant="ghost" size="icon" aria-label="Pengaturan R&D" className="text-muted-foreground">
+                <Settings className="size-4" />
+              </Button>
+            </Link>
             <Button variant="ghost" size="icon" aria-label="Keluar" onClick={() => void keluar()} className="text-muted-foreground">
               <LogOut className="size-4" />
             </Button>

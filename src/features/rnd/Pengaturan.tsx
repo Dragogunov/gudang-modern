@@ -17,7 +17,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Cog, ShieldCheck, Users } from "lucide-react";
+import { Cog, KeyRound, LockKeyhole, ShieldCheck, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useMutation, useQuery } from "convex/react";
@@ -51,6 +51,44 @@ export default function Pengaturan() {
   const tim = useQuery((api as any).rnd.pengaturan.listTim, {}) as any[] | undefined;
   const simpanP = useMutation((api as any).rnd.pengaturan.simpanPengaturan);
   const setIzin = useMutation((api as any).rnd.pengaturan.setRndIzin);
+
+  // Kode Masuk R&D (gerbang login kedua) — hanya atasan.
+  const statusKode = useQuery(
+    (api as any).rnd.gerbang.statusKode as any,
+    atasan ? {} : "skip",
+  ) as { aktif: boolean; diubahNama?: string; diubahWaktu?: number } | undefined;
+  const aturKode = useMutation((api as any).rnd.gerbang.aturKodeGerbang as any);
+  const matikanKode = useMutation((api as any).rnd.gerbang.matikanKodeGerbang as any);
+  const [pTerbuka, setPTerbuka] = useState(false);
+  const [pKode, setPKode] = useState("");
+  const [pPin, setPPin] = useState("");
+  const [pMati, setPMati] = useState(false);
+  const [pMatikanPin, setPMatikanPin] = useState("");
+
+  async function jalankanAturKode() {
+    try {
+      await aturKode({ kode: pKode, pin: pPin });
+      toast.success(
+        "Kode Masuk R&D aktif — semua sesi terbuka di-reset, anggota harus memasukkan kode lagi.",
+      );
+      setPTerbuka(false);
+      setPKode("");
+      setPPin("");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Gagal mengatur kode.");
+    }
+  }
+
+  async function jalankanMatikanKode() {
+    try {
+      await matikanKode({ pin: pMatikanPin });
+      toast.success("Gerbang kode dimatikan — R&D terbuka lewat izin akun saja.");
+      setPMati(false);
+      setPMatikanPin("");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Gagal mematikan kode.");
+    }
+  }
 
   const [form, setForm] = useState<Record<string, string>>({ ...DEFAULT } as any);
   const [menyimpan, setMenyimpan] = useState(false);
@@ -104,6 +142,50 @@ export default function Pengaturan() {
           Parameter KPI R&amp;D dan izin akses tim (peran gudang tidak berubah).
         </p>
       </div>
+
+      {/* Kode Masuk R&D — login kedua khusus area R&D */}
+      <Card className="rounded-2xl border-amber-500/30 bg-amber-500/5 card-soft">
+        <CardContent className="p-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <p className="flex items-center gap-1.5 text-sm font-semibold">
+                <KeyRound className="size-4 text-amber-600 dark:text-amber-400" />
+                Kode Masuk R&amp;D (gerbang terpisah)
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Selain izin akun, membuka R&amp;D butuh kode kedua yang tidak
+                ada hubungannya dengan login gudang. Sesi 12 jam per perangkat,
+                salah 5× terkunci 15 menit, semua percobaan tercatat.
+              </p>
+              {statusKode?.aktif ? (
+                <p className="mt-1 text-xs text-emerald-700 dark:text-emerald-400">
+                  ✓ Aktif — terakhir diubah {statusKode.diubahNama || "-"}{" "}
+                  {statusKode.diubahWaktu
+                    ? new Date(statusKode.diubahWaktu).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })
+                    : ""}
+                </p>
+              ) : (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Belum aktif — area R&amp;D masih dibuka hanya dengan izin akun.
+                </p>
+              )}
+            </div>
+            {atasan && statusKode !== undefined && (
+              <div className="flex gap-2">
+                <Button size="sm" variant="outline" className="gap-1" onClick={() => setPTerbuka(true)}>
+                  <KeyRound className="size-3.5" />
+                  {statusKode.aktif ? "Ganti kode" : "Aktifkan kode"}
+                </Button>
+                {statusKode.aktif && (
+                  <Button size="sm" variant="ghost" className="gap-1 text-muted-foreground" onClick={() => setPMati(true)}>
+                    <LockKeyhole className="size-3.5" /> Matikan
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Parameter */}
       <Card className="card-soft">
@@ -215,6 +297,66 @@ export default function Pengaturan() {
           </p>
         </CardContent>
       </Card>
+
+      {/* Dialog atur/ganti Kode Masuk R&D */}
+      <Dialog open={pTerbuka} onOpenChange={setPTerbuka}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{statusKode?.aktif ? "Ganti" : "Aktifkan"} Kode Masuk R&D</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            Kode minimal 6 karakter, dipakai seluruh tim berizin untuk membuka
+            gerbang R&amp;D (12 jam per perangkat). Mengganti/mengaktifkan kode
+            menutup semua sesi yang sudah terbuka.
+          </p>
+          <Input
+            type="password"
+            autoComplete="new-password"
+            placeholder="Kode Masuk R&D (min 6)"
+            value={pKode}
+            onChange={(e) => setPKode(e.target.value)}
+          />
+          <Input
+            type="password"
+            inputMode="numeric"
+            placeholder="PIN atasan (konfirmasi)"
+            value={pPin}
+            onChange={(e) => setPPin(e.target.value)}
+          />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPTerbuka(false)}>Batal</Button>
+            <Button disabled={pKode.trim().length < 6 || pPin.length < 4} onClick={() => void jalankanAturKode()}>
+              Simpan kode
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog matikan gerbang */}
+      <Dialog open={pMati} onOpenChange={setPMati}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Matikan Kode Masuk R&amp;D?</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            Area R&amp;D kembali dibuka hanya dengan izin akun (tanpa kode
+            kedua). Semua sesi terbuka ditutup.
+          </p>
+          <Input
+            type="password"
+            inputMode="numeric"
+            placeholder="PIN atasan"
+            value={pMatikanPin}
+            onChange={(e) => setPMatikanPin(e.target.value)}
+          />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPMati(false)}>Batal</Button>
+            <Button variant="destructive" disabled={pMatikanPin.length < 4} onClick={() => void jalankanMatikanKode()}>
+              Matikan kode
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Dialog konfirmasi izin dengan PIN */}
       <Dialog

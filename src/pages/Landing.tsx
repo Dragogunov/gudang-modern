@@ -192,7 +192,9 @@ export default function Landing() {
               <p className="mt-1 text-sm leading-6 text-muted-foreground">
                 Untuk tim pengembangan produk: pipeline Ide→Rilis, sampel &amp;
                 costing, gate berizin atasan, produksi tertaut batch gudang,
-                dan omzet ERP.
+                dan omzet ERP. Membukanya butuh{" "}
+                <span className="font-medium text-foreground">kode gerbang R&amp;D</span>{" "}
+                terpisah dari login utama.
               </p>
 
               <div className="mt-4 grid grid-cols-3 gap-2 text-center">

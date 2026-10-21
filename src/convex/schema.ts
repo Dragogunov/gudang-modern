@@ -401,6 +401,31 @@ const schema = defineSchema(
       createdBy: v.optional(v.id("users")),
     }).index("by_proyek", ["proyekId", "versiCosting"]),
 
+    // Rencana produksi per proyek — KONEKSI dua arah dengan gudang melalui
+    // batchId: produksi R&D yang telah diterima gudang ditautkan ke batch
+    // FIFO stockBatches (nilai unitCost batch dipakai sebagai HPP aktual).
+    // Server memvalidasi series batch = series proyek saat menautkan.
+    rnd_produksi: defineTable({
+      proyekId: v.id("rnd_proyek"),
+      konveksi: v.optional(v.string()), // cocok dengan daftar suppliers
+      qty: v.number(), // jumlah pcs yang dikerjakan
+      tanggalKirim: v.optional(v.number()),
+      tanggalTerima: v.optional(v.number()),
+      biayaProduksi: v.optional(v.number()),
+      status: v.union(
+        v.literal("Rencana"),
+        v.literal("Diproduksi"),
+        v.literal("Diterima"),
+        v.literal("QC Lulus"),
+        v.literal("Ada Reject"),
+      ),
+      // Batch gudang hasil produksi ini (stockBatches) — kosong bila barang
+      // belum masuk gudang atau belum ditautkan atasan/editor.
+      batchId: v.optional(v.id("stockBatches")),
+      catatan: v.optional(v.string()),
+      createdBy: v.optional(v.id("users")),
+    }).index("by_proyek", ["proyekId"]),
+
     // Log aktivitas R&D (helper di setiap mutation penting).
     rnd_log: defineTable({
       waktu: v.number(),

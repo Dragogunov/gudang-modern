@@ -14,6 +14,7 @@ import {
   type Ctx,
 } from "./auth";
 import { hashPin } from "../settings"; // PBKDF2 yang sudah dipakai gudang
+import { hitungPerforma } from "./performa";
 
 /** Cek PIN atasan (server-side, sama seperti setUserRoleWithPin). */
 async function verifikasiPinAtasan(
@@ -64,6 +65,33 @@ export const getProyek = query({
       .query("rnd_sampel")
       .withIndex("by_proyek", (q: any) => q.eq("proyekId", a.id))
       .collect();
+    const produksi = (await ctx.db
+      .query("rnd_produksi")
+      .withIndex("by_proyek", (q: any) => q.eq("proyekId", a.id))
+      .collect()) as Doc<"rnd_produksi">[];
+    // Meta batch gudang yang ditautkan produksi — KONEKSI dua arah: halaman
+    // R&D menampilkan status stok batch tanpa menulis apa pun di gudang.
+    const batchMeta = await Promise.all(
+      produksi
+        .filter((x) => x.batchId)
+        .map(async (x) => {
+          const b = x.batchId ? ((await ctx.db.get(x.batchId)) as Doc<"stockBatches"> | null) : null;
+          const p = b ? ((await ctx.db.get(b.productId)) as Doc<"products"> | null) : null;
+          if (!b || !p) return null;
+          return {
+            produksiId: String(x._id),
+            batchId: String(b._id),
+            productId: String(p._id),
+            kode: p.code,
+            nama: p.name,
+            sisa: b.quantity,
+            awal: b.initialQuantity,
+            unit: p.unit,
+            receivedAt: b.receivedAt,
+            unitCost: b.unitCost,
+          };
+        }),
+    );
     const costing = await ctx.db
       .query("rnd_costing")
       .withIndex("by_proyek", (q: any) => q.eq("proyekId", a.id))
@@ -74,7 +102,11 @@ export const getProyek = query({
       .withIndex("by_waktu", (q: any) => q.gte("waktu", 0))
       .order("desc")
       .take(30);
-    return { proyek, riwayat, gate, sampel, costing, log };
+    return {
+      proyek, riwayat, gate, sampel, costing, log,
+      produksi,
+      batchMeta: batchMeta.filter(Boolean),
+    };
   },
 });
 
@@ -249,6 +281,107 @@ function hitungCpp(c: Doc<"rnd_costing">): { hppTotal: number; marginPersen: num
   return { hppTotal: hpp, marginPersen };
 }
 
+/* ------------------------------------------------------------------ */
+/* Evaluasi Gate 3 — sesnama evaluasi performa produk (mesin Fase 2)   */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Evaluasi saat keputusan pengajuan gate agar atasan mengusulkan dan para
+ * apruvnyya menghendaki. Angka-angka performa produk (KPI lulusan) dihitung
+ * server side (mesin Fase 2). Lulus gate 3 berdasar parameter: mesin ini
+ * mendahului putusan atasan — jika selisih performa memberi angka gagal,
+ * kesan "belum siap" di antara angka-angka.
+ */
+function kumpulkanItemsKGate3(
+  hasil: Awaited<ReturnType<typeof hitungPerforma>>,
+  param: Record<string, number>,
+): { lulus: boolean; itemKurang: string[] } {
+  const itemKurang: string[] = [];
+  if (hasil.kpi.sellThrough === null)
+    itemKurang.push("Belum ada qty masuk penjualan untuk menghitung sell-through");
+  else if (hasil.kpi.sellThrough < param.targetSellThrough30Hari)
+    itemKurang.push(
+      `Sell-through ${hasil.kpi.sellThrough.toFixed(1)}% < target ${param.targetSellThrough30Hari}%`,
+    );
+  if (hasil.kpi.defectPct === null) itemKurang.push("Belum ada stok jawab (aktual defect)");
+  else if (hasil.kpi.defectPct > param.batasRejectRate)
+    itemKurang.push(
+      `Defect ${hasil.kpi.defectPct.toFixed(1)}% > batas ${param.batasRejectRate}%`,
+    );
+  if (hasil.kpi.returPct === null)
+    itemKurang.push("Belum ada qty keluar penjualan untuk menghitung retur");
+  else if (hasil.kpi.returPct > param.batasRasioRetur)
+    itemKurang.push(
+      `Rasio retur ${hasil.kpi.returPct.toFixed(1)}% > batas ${param.batasRasioRetur}%`,
+    );
+  if (hasil.selisihHpp.persen === null)
+    itemKurang.push("Selisih HPP belum bisa dihitung (costing/HPP aktual kurang)");
+  else if (!hasil.selisihHpp.dalamToleransi)
+    itemKurang.push(
+      `Selisih HPP aktual vs costing ${hasil.selisihHpp.persen.toFixed(1)}% > toleransi ${param.toleransiSelisihHPP}%`,
+    );
+  return { lulus: itemKurang.length === 0, itemKurang };
+}
+
+/**
+ * Laporan evaluasi gate untuk UI (sebelum atasan memutus gate).
+ * - gate 1/2: cek atas target skor ide & kelayakan costing (sudah Fase 1).
+ * - gate 3: mesin performa Fase 2 menghitung 30 hari terakhir (atau sejak
+ *   tanggalRilis bila kurang dari 30 hari lalu).
+ */
+export const evaluasiGate = query({
+  args: {
+    proyekId: v.id("rnd_proyek"),
+    gate: v.union(v.literal("1"), v.literal("2"), v.literal("3")),
+  },
+  handler: async (ctx: Ctx, a) => {
+    await requireRndLihat(ctx);
+    const proyek = (await ctx.db.get(a.proyekId)) as Doc<"rnd_proyek"> | null;
+    if (!proyek || proyek.dihapus) throw new Error("Proyek tidak ditemukan.");
+    const paramRow = await ctx.db
+      .query("rnd_pengaturan")
+      .withIndex("by_key", (q: any) => q.eq("key", "rnd"))
+      .first();
+    const param: Param = { ...DEFAULT_PARAM, ...(paramRow ?? {}) } as Param;
+
+    if (a.gate === "1")
+      return { gate: "1", ...cekGate1(proyek, param) };
+    if (a.gate === "2") {
+      // Data gate dihitung langsung (sama dengan gateDataInternal).
+      const sampel = (await ctx.db
+        .query("rnd_sampel")
+        .withIndex("by_proyek", (q: any) => q.eq("proyekId", a.proyekId))
+        .collect()) as Doc<"rnd_sampel">[];
+      const costing = (await ctx.db
+        .query("rnd_costing")
+        .withIndex("by_proyek", (q: any) => q.eq("proyekId", a.proyekId))
+        .order("desc")
+        .first()) as Doc<"rnd_costing"> | undefined;
+      return {
+        gate: "2",
+        ...cekGate2(proyek, sampel.filter((s) => s.status === "Disetujui").length, costing, param),
+      };
+    }
+
+    // gate 3 — mesin performa.
+    const DAY = 24 * 60 * 60 * 1000;
+    const sejak =
+      proyek.tanggalRilis && proyek.tanggalRilis < Date.now() - 30 * DAY
+        ? proyek.tanggalRilis
+        : Date.now() - 30 * DAY;
+    const hasil = await hitungPerforma(ctx, { proyekId: a.proyekId, start: sejak, end: Date.now() });
+    const ceck = kumpulkanItemsKGate3(hasil, param as unknown as Record<string, number>);
+    return {
+      gate: "3",
+      ...ceck,
+      kuantitas: hasil.kuantitas,
+      kpi: hasil.kpi,
+      selisihHpp: hasil.selisihHpp,
+      omzet: hasil.omzet,
+    };
+  },
+});
+
 /** internalQuery: data gate bila diperlukan dari luar. */
 export const gateDataInternal = internalQuery({
   args: { proyekId: v.id("rnd_proyek") },
@@ -277,7 +410,7 @@ export const gateDataInternal = internalQuery({
  * sebagai pengajuan — persetujuan tetap oleh atasan + PIN (audit trail).
  */
 export const usulGate = mutation({
-  args: { proyekId: v.id("rnd_proyek"), gate: v.union(v.literal("1"), v.literal("2")), catatan: v.optional(v.string()) },
+  args: { proyekId: v.id("rnd_proyek"), gate: v.union(v.literal("1"), v.literal("2"), v.literal("3")), catatan: v.optional(v.string()) },
   handler: async (ctx: Ctx, a) => {
     const user = await requireRndEdit(ctx);
     const proyek = (await ctx.db.get(a.proyekId)) as Doc<"rnd_proyek"> | null;
@@ -342,11 +475,14 @@ export const pindahTahap = mutation({
     const proyek = (await ctx.db.get(a.proyekId)) as Doc<"rnd_proyek"> | null;
     if (!proyek || proyek.dihapus) throw new Error("Proyek tidak ditemukan.");
 
-    // Pindah langkah ke Sampel / Produksi butuh gate Go (diputus atasan).
+    // Pindah langkah ke Sampel / Produksi / Rilis butuh gate Go
+    // (diputus atasan dengan PIN — pola audit-trail opname).
     if (a.keTahap === "Sampel" && proyek.statusGate1 !== "Go")
       throw new Error("Gate 1 belum disetujui atasan (Pengaturan → gate).");
     if (a.keTahap === "Produksi" && proyek.statusGate2 !== "Go")
       throw new Error("Gate 2 belum disetujui atasan.");
+    if (a.keTahap === "Rilis" && proyek.statusGate3 !== "Go")
+      throw new Error("Gate 3 (evaluasi performa) belum disetujui atasan.");
     const now = Date.now();
     await ctx.db.patch(a.proyekId, { tahap: a.keTahap, tanggalUpdateTahap: now });
     await ctx.db.insert("rnd_riwayatTahap", {
@@ -358,10 +494,7 @@ export const pindahTahap = mutation({
       olehId: user._id,
     });
     if (a.keTahap === "Rilis") {
-      await ctx.db.patch(a.proyekId, {
-        tanggalRilis: now,
-        statusGate3: proyek.statusGate3 === "Belum" ? "Go" : proyek.statusGate3,
-      });
+      await ctx.db.patch(a.proyekId, { tanggalRilis: now });
     }
     await catatLog(ctx, user, "pindah_tahap", "rnd_proyek", String(a.proyekId), `${proyek.tahap} → ${a.keTahap}`);
   },

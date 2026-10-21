@@ -30,6 +30,8 @@ const RndShell = lazy(() => import("./features/rnd/RndShell.tsx"));
 const RndRingkasan = lazy(() => import("./features/rnd/Ringkasan.tsx"));
 const RndPipeline = lazy(() => import("./features/rnd/Pipeline.tsx"));
 const RndProyek = lazy(() => import("./features/rnd/Proyek.tsx"));
+const RndPerforma = lazy(() => import("./features/rnd/Performa.tsx"));
+const RndErp = lazy(() => import("./features/rnd/Erp.tsx"));
 const RndPengaturan = lazy(() => import("./features/rnd/Pengaturan.tsx"));
 const NotFound = lazy(() => import("./pages/NotFound.tsx"));
 
@@ -178,6 +180,8 @@ createRoot(document.getElementById("root")!).render(
                 <Route index element={<RndRingkasan />} />
                 <Route path="pipeline" element={<RndPipeline />} />
                 <Route path="proyek/:proyekId" element={<RndProyek />} />
+                <Route path="performa" element={<RndPerforma />} />
+                <Route path="erp" element={<RndErp />} />
                 <Route path="pengaturan" element={<RndPengaturan />} />
               </Route>
 

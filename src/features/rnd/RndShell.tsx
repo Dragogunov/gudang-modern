@@ -11,8 +11,10 @@ import { Card, CardContent } from "@/components/ui/card";
 import {
   ChartColumnBig,
   FlaskConical,
+  Gauge,
   LayoutDashboard,
   LogOut,
+  RefreshCw,
   Settings,
 } from "lucide-react";
 import { useEffect } from "react";
@@ -22,6 +24,8 @@ import { toast } from "sonner";
 const nav = [
   { to: "/rnd", label: "Ringkasan", icon: LayoutDashboard, end: true },
   { to: "/rnd/pipeline", label: "Pipeline", icon: ChartColumnBig },
+  { to: "/rnd/performa", label: "Performa", icon: Gauge },
+  { to: "/rnd/erp", label: "ERP", icon: RefreshCw },
   { to: "/rnd/pengaturan", label: "Pengaturan", icon: Settings },
 ];
 
@@ -89,7 +93,7 @@ export default function RndShell() {
             <div className="leading-tight">
               <p className="text-sm font-bold tracking-tight">Dashboard R&D</p>
               <p className="hidden text-[11px] text-muted-foreground sm:block">
-                Azane · Pipeline &amp; Riwayat Pengembangan Produk
+                Azane · Pipeline, Performa &amp; Sinkron Omzet
               </p>
             </div>
           </Link>

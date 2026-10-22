@@ -1,0 +1,754 @@
+/**
+ * PO Konveksi (revisi satu login) — pengganti sheet "LIST PO KONVEKSI".
+ * - Baris PO: tanggal, series, warna, konveksi, jenis (Abaya/Khimar).
+ * - Matriks ukuran × tahap per baris: List PO → Cutting → Finishing → Jadi,
+ *   semua angka bisa diedit langsung di tempat (koreksi = edit ulang).
+ * - Terkirim ditandai tanggal di baris; baris boleh linked ke Proyek R&D
+ *   (HPP & harga jual disarankan dari target proyek) atau berdiri sendiri.
+ * - Rekap di atas: jumlah PO, QTY dipesan/jadi, QTY Abaya/Khimar, total
+ *   HPP & total harga jual (per qty jadi) — angka selalu terhitung ulang.
+ */
+import { api } from "@/convex/_generated/api";
+import { useRndAkses } from "./RndShell";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { ClipboardList, Plus, Trash2, Truck } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router";
+import { toast } from "sonner";
+import { useMutation, useQuery } from "convex/react";
+
+type BarisUkuran = {
+  ukuran: string;
+  qtyPO: number;
+  cutting: number;
+  finishing: number;
+  jadi: number;
+};
+
+type RowPo = {
+  _id: string;
+  proyekId?: string;
+  proyekNama?: string;
+  proyekKategori?: string;
+  tanggalPO: number;
+  series: string;
+  warna: string;
+  konveksi?: string;
+  jenis?: "abaya" | "khimar" | "lainnya";
+  ukuran: BarisUkuran[];
+  tanggalKirim?: number;
+  hppPerPcs?: number;
+  hargaJualPerPcs?: number;
+  catatan?: string;
+  hppEfektif?: number;
+  hargaJualEfektif?: number;
+};
+
+function tanggalIndo(ms: number): string {
+  return new Date(ms).toLocaleDateString("id-ID", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "Asia/Jakarta",
+  });
+}
+function bulanLabel(ms: number): string {
+  return new Date(ms).toLocaleDateString("id-ID", {
+    month: "long",
+    year: "numeric",
+    timeZone: "Asia/Jakarta",
+  });
+}
+function rupiah(n?: number): string {
+  if (!n) return "—";
+  return "Rp" + Math.round(n).toLocaleString("id-ID");
+}
+/** Batas awal hari WIB untuk suatu bulan relatif dari sekarang (offset). */
+function awalBulanWib(offset: number): number {
+  const sekarang = Date.now() + 7 * 3600_000;
+  const d = new Date(sekarang);
+  d.setMonth(d.getMonth() + offset, 1);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime() - 7 * 3600_000;
+}
+function akhirBulanWib(offset: number): number {
+  return awalBulanWib(offset + 1);
+}
+
+/** Opsi filter bulan: bulan berjalan + 5 bulan ke belakang + "Semua". */
+const OPSI_BULAN = [
+  { offset: 0, label: "Bulan ini" },
+  { offset: -1, label: "Bulan lalu" },
+  { offset: -2, label: "" },
+  { offset: -3, label: "" },
+  { offset: -4, label: "" },
+  { offset: -5, label: "" },
+  { offset: null, label: "Semua" },
+];
+
+const UKURAN_DEFAULT = ["S", "M", "L", "XL", "Khiban"];
+
+function barisKosong(): BarisUkuran {
+  return { ukuran: "", qtyPO: 0, cutting: 0, finishing: 0, jadi: 0 };
+}
+
+export default function Po() {
+  const { bolehEdit } = useRndAkses();
+  const [bulan, setBulan] = useState<string>("0");
+  const dari = bulan === "semua" ? undefined : awalBulanWib(Number(bulan));
+  const sampai = bulan === "semua" ? undefined : akhirBulanWib(Number(bulan));
+  const data = useQuery((api as any).rnd.po.listPo as any, { dari, sampai }) as
+    | RowPo[]
+    | undefined;
+
+  const simpanPo = useMutation((api as any).rnd.po.simpanPo as any);
+  const hapusPo = useMutation((api as any).rnd.po.hapusPo as any);
+
+  const proyekList = useQuery((api as any).rnd.proyek.listProyek, {}) as
+    | any[]
+    | undefined;
+
+  // Draf edit per baris (angka & tanggal kirim) — disimpan saat blur.
+  const [draf, setDraf] = useState<Record<string, { ukuran: BarisUkuran[]; tanggalKirim?: number }>>(
+    {},
+  );
+  const [formBaru, setFormBaru] = useState(false);
+  const [targetHapus, setTargetHapus] = useState<RowPo | null>(null);
+
+  return (
+    <div className="flex flex-col gap-5">
+      {/* header + rekap */}
+      <Rekap data={data} bulan={bulan} setBulan={setBulan} bolehEdit={bolehEdit} baru={() => setFormBaru(true)} />
+
+      {/* daftar PO */}
+      {data === undefined ? (
+        <p className="text-sm text-muted-foreground">Memuat PO…</p>
+      ) : data.length === 0 ? (
+        <Card className="rounded-2xl border-dashed card-soft">
+          <CardContent className="flex flex-col items-center gap-2 p-8 text-center">
+            <ClipboardList className="size-8 text-muted-foreground" />
+            <p className="text-sm font-medium">Belum ada PO di periode ini.</p>
+            <p className="text-xs text-muted-foreground">
+              Klik "PO Baru" untuk mencatat daftar PO konveksi pertama.
+            </p>
+            {bolehEdit && (
+              <Button size="sm" className="mt-1 gap-1.5" onClick={() => setFormBaru(true)}>
+                <Plus className="size-4" /> PO Baru
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="flex flex-col gap-4">
+          {data.map((row) => (
+            <BarisPo
+              key={row._id}
+              row={row}
+              draf={draf}
+              setDraf={setDraf}
+              simpan={simpanPo}
+              hapusMinta={() => setTargetHapus(row)}
+              bolehEdit={bolehEdit}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* dialog PO baru */}
+      {formBaru && (
+        <FormPo
+          tutup={() => setFormBaru(false)}
+          simpan={simpanPo}
+          proyekList={proyekList ?? []}
+        />
+      )}
+
+      {/* dialog konfirmasi hapus */}
+      <Dialog open={targetHapus !== null} onOpenChange={(o) => !o && setTargetHapus(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Hapus PO ini?</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            {targetHapus?.series} — {targetHapus?.warna} ({tanggalIndo(targetHapus?.tanggalPO ?? 0)}) akan
+            dihapus dari daftar. Riwayatnya tetap tercatat di log R&D.
+          </p>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setTargetHapus(null)}>Batal</Button>
+            <Button
+              variant="destructive"
+              onClick={async () => {
+                if (!targetHapus) return;
+                try {
+                  await hapusPo({ id: targetHapus._id } as any);
+                  toast.success("PO dihapus.");
+                  setTargetHapus(null);
+                } catch (e) {
+                  toast.error(e instanceof Error ? e.message : "Gagal menghapus.");
+                }
+              }}
+            >
+              Hapus
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Rekap periode + filter bulan                                         */
+/* ------------------------------------------------------------------ */
+
+function Rekap({
+  data,
+  bulan,
+  setBulan,
+  bolehEdit,
+  baru,
+}: {
+  data?: RowPo[];
+  bulan: string;
+  setBulan: (v: string) => void;
+  bolehEdit: boolean;
+  baru: () => void;
+}) {
+  const stat = useMemo(() => {
+    let dipesan = 0, jadi = 0, abaya = 0, khimar = 0, hpp = 0, jual = 0;
+    let terkirim = 0;
+    for (const r of data ?? []) {
+      for (const u of r.ukuran ?? []) {
+        dipesan += u.qtyPO;
+        jadi += u.jadi;
+      }
+      const qtyJadi = (r.ukuran ?? []).reduce((s, u) => s + u.jadi, 0);
+      if (r.jenis === "abaya") abaya += qtyJadi;
+      if (r.jenis === "khimar") khimar += qtyJadi;
+      if (r.hppEfektif) hpp += r.hppEfektif * qtyJadi;
+      if (r.hargaJualEfektif) jual += r.hargaJualEfektif * qtyJadi;
+    }
+    for (const r of data ?? []) if (r.tanggalKirim) terkirim += 1;
+    return { dipesan, jadi, abaya, khimar, hpp, jual, total: (data ?? []).length, terkirim };
+  }, [data]);
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">PO Konveksi</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Produksi per tahap (Cutting → Finishing → Jadi) per ukuran, angka
+            bisa diedit langsung di barisnya.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Select value={bulan} onValueChange={setBulan}>
+            <SelectTrigger className="h-9 w-40">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {OPSI_BULAN.map((o, i) => (
+                <SelectItem key={i} value={o.offset === null ? "semua" : String(o.offset)}>
+                  {o.offset === null ? "Semua periode" : o.label || bulanLabel(awalBulanWib(o.offset))}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {bolehEdit && (
+            <Button size="sm" className="gap-1.5" onClick={baru}>
+              <Plus className="size-4" /> PO Baru
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <RekapCard label="PO tercatat" nilai={String(stat.total)} sub={`${stat.terkirim} terkirim`} />
+        <RekapCard label="Dipesan / Jadi" nilai={`${stat.dipesan} / ${stat.jadi}`} sub="pcs" />
+        <RekapCard
+          label="Jadi Abaya / Khimar"
+          nilai={`${stat.abaya} / ${stat.khimar}`}
+          sub="pcs"
+        />
+        <RekapCard
+          label="HPP → Harga jual"
+          nilai={rupiah(stat.hpp)}
+          sub={"jualan " + rupiah(stat.jual)}
+        />
+      </div>
+    </div>
+  );
+}
+
+function RekapCard({ label, nilai, sub }: { label: string; nilai: string; sub?: string }) {
+  return (
+    <div className="rounded-xl border border-border/60 bg-card p-3">
+      <p className="text-[11px] text-muted-foreground">{label}</p>
+      <p className="mt-0.5 text-sm font-bold tabular-nums">{nilai}</p>
+      {sub && <p className="text-[10px] text-muted-foreground">{sub}</p>}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Satu baris PO — matriks ukuran × tahap, angka bisa diedit di tempat  */
+/* ------------------------------------------------------------------ */
+
+function BarisPo({
+  row,
+  draf,
+  setDraf,
+  simpan,
+  hapusMinta,
+  bolehEdit,
+}: {
+  row: RowPo;
+  draf: Record<string, { ukuran: BarisUkuran[]; tanggalKirim?: number }>;
+  setDraf: React.Dispatch<
+    React.SetStateAction<Record<string, { ukuran: BarisUkuran[]; tanggalKirim?: number }>>
+  >;
+  simpan: (args: any) => Promise<any>;
+  hapusMinta: () => void;
+  bolehEdit: boolean;
+}) {
+  const d = draf[row._id];
+  const ukuranLive = d?.ukuran ?? row.ukuran ?? [];
+  const tanggalKirimLive = d?.tanggalKirim ?? row.tanggalKirim;
+
+  // Nilai live penuh untuk dikirim ke server (kolom tidak diedit di sini).
+  function dataLengkap() {
+    return {
+      id: row._id as any,
+      proyekId: row.proyekId as any,
+      tanggalPO: row.tanggalPO,
+      series: row.series,
+      warna: row.warna,
+      konveksi: row.konveksi,
+      jenis: row.jenis,
+      ukuran: ukuranLive.map((u) => ({ ...u, qtyPO: Number(u.qtyPO) || 0 })) as any,
+      tanggalKirim: tanggalKirimLive,
+      hppPerPcs: row.hppPerPcs,
+      hargaJualPerPcs: row.hargaJualPerPcs,
+      catatan: row.catatan,
+    };
+  }
+
+  async function simpanDraf() {
+    if (!d) return; // tidak ada perubahan
+    try {
+      await simpan(dataLengkap());
+      toast.success("Angka PO tersimpan.");
+      setDraf((prev) => {
+        const { [row._id]: _, ...rest } = prev;
+        return rest;
+      });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Gagal menyimpan.");
+    }
+  }
+
+  function ubahUkuran(i: number, patch: Partial<BarisUkuran>) {
+    const base = d?.ukuran ?? row.ukuran ?? [];
+    const next = base.map((u, j) => (j === i ? { ...u, ...patch } : u));
+    setDraf((prev) => ({ ...prev, [row._id]: { ukuran: next, tanggalKirim: d?.tanggalKirim ?? row.tanggalKirim } }));
+  }
+
+  function ubahKirim(nilai?: number) {
+    const base = d?.ukuran ?? row.ukuran ?? [];
+    setDraf((prev) => ({ ...prev, [row._id]: { ukuran: base, tanggalKirim: nilai } }));
+  }
+
+  async function toggleKirim() {
+    const baru = tanggalKirimLive ? undefined : Date.now();
+    ubahKirim(baru);
+    try {
+      await simpan({ ...dataLengkap(), tanggalKirim: baru });
+      toast.success(
+        baru ? "Ditandai terkirim." : "Penanda terkirim dihapus.",
+      );
+      setDraf((prev) => {
+        const { [row._id]: _, ...rest } = prev;
+        return rest;
+      });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Gagal menyimpan.");
+    }
+  }
+
+  const totalDipesan = ukuranLive.reduce((s, u) => s + (Number(u.qtyPO) || 0), 0);
+  const totalJadi = ukuranLive.reduce((s, u) => s + (Number(u.jadi) || 0), 0);
+  const totalHpp = row.hppEfektif ? totalJadi * row.hppEfektif : undefined;
+  const totalJual = row.hargaJualEfektif ? totalJadi * row.hargaJualEfektif : undefined;
+
+  const labelJenis =
+    row.jenis === "abaya" ? "Abaya" : row.jenis === "khimar" ? "Khimar" : "Lainnya";
+
+  return (
+    <Card className="rounded-2xl card-soft">
+      <CardContent className="p-4">
+        {/* Kepala baris */}
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="flex items-center gap-2 text-sm font-bold">
+              <span>{row.series}</span>
+              <span className="text-muted-foreground">·</span>
+              <span className="font-medium">{row.warna}</span>
+              <Badge variant="outline" className="text-[10px]">{labelJenis}</Badge>
+              {tanggalKirimLive ? (
+                <Badge className="gap-1 bg-emerald-600/15 text-emerald-700 dark:text-emerald-400 text-[10px]">
+                  <Truck className="size-3" /> Terkirim {tanggalIndo(tanggalKirimLive)}
+                </Badge>
+              ) : null}
+            </p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              PO {tanggalIndo(row.tanggalPO)}
+              {row.konveksi ? ` · ${row.konveksi}` : ""}
+              {row.proyekId && (
+                <>
+                  {" · "}
+                  <Link to={`/rnd/proyek/${row.proyekId}`} className="text-primary hover:underline">
+                    {row.proyekNama || "Detail proyek"}
+                  </Link>
+                </>
+              )}
+            </p>
+          </div>
+          {bolehEdit && (
+            <div className="flex items-center gap-1.5">
+              <Button
+                size="sm"
+                variant="outline"
+                className="gap-1.5 text-xs"
+                onClick={() => void toggleKirim()}
+              >
+                <Truck className="size-3.5" />
+                {tanggalKirimLive ? "Batal kirim" : "Tandai terkirim"}
+              </Button>
+              <Button size="icon" variant="ghost" aria-label="Hapus PO" className="text-muted-foreground" onClick={hapusMinta}>
+                <Trash2 className="size-4" />
+              </Button>
+            </div>
+          )}
+        </div>
+
+        {/* Matriks ukuran × tahap */}
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full min-w-110 text-sm">
+            <thead>
+              <tr className="text-xs text-muted-foreground">
+                <th className="py-1.5 pr-3 text-left font-medium">Ukuran</th>
+                <th className="px-2 py-1.5 text-right font-medium">List PO</th>
+                <th className="px-2 py-1.5 text-right font-medium">Cutting</th>
+                <th className="px-2 py-1.5 text-right font-medium">Finishing</th>
+                <th className="px-2 py-1.5 text-right font-medium">Jadi</th>
+                <th className="w-8" />
+              </tr>
+            </thead>
+            <tbody>
+              {ukuranLive.map((u, i) => (
+                <tr key={i} className="border-t border-border/50">
+                  <td className="py-1.5 pr-3 font-medium">{u.ukuran}</td>
+                  {["qtyPO", "cutting", "finishing", "jadi"].map((k) => {
+                    const kolom = k as keyof BarisUkuran;
+                    return (
+                      <td key={k} className="px-1 py-1">
+                        {bolehEdit ? (
+                          <Input
+                            type="number"
+                            inputMode="numeric"
+                            min={0}
+                            value={String(u[kolom] ?? 0)}
+                            onChange={(e) =>
+                              ubahUkuran(i, { [kolom]: Number(e.target.value) || 0 } as any)
+                            }
+                            onBlur={() => void simpanDraf()}
+                            className="h-8 w-16 justify-self-end text-right tabular-nums"
+                          />
+                        ) : (
+                          <span className="block w-16 pr-2 text-right tabular-nums">{u[kolom]}</span>
+                        )}
+                      </td>
+                    );
+                  })}
+                  <td />
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="border-t border-border/70 text-xs font-semibold">
+                <td className="py-1.5 pr-3">Total</td>
+                <td className="px-2 py-1.5 text-right tabular-nums">{totalDipesan}</td>
+                <td className="px-2 py-1.5 text-right tabular-nums">
+                  {ukuranLive.reduce((s, u) => s + (Number(u.cutting) || 0), 0)}
+                </td>
+                <td className="px-2 py-1.5 text-right tabular-nums">
+                  {ukuranLive.reduce((s, u) => s + (Number(u.finishing) || 0), 0)}
+                </td>
+                <td className="px-2 py-1.5 text-right tabular-nums">{totalJadi}</td>
+                <td />
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+
+        {/* Rekap harga per baris */}
+        <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 border-t border-border/50 pt-2 text-xs text-muted-foreground">
+          <span>
+            HPP/pcs: <strong className="text-foreground">{rupiah(row.hppEfektif)}</strong>
+          </span>
+          <span>
+            Harga jual/pcs: <strong className="text-foreground">{rupiah(row.hargaJualEfektif)}</strong>
+          </span>
+          <span>
+            Total HPP: <strong className="text-foreground">{rupiah(totalHpp)}</strong>
+          </span>
+          <span>
+            Total harga jual: <strong className="text-foreground">{rupiah(totalJual)}</strong>
+          </span>
+          {row.catatan && <span>“{row.catatan}”</span>}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Dialog PO baru — satu baris PO lengkap dari awal                     */
+/* ------------------------------------------------------------------ */
+
+function FormPo({
+  tutup,
+  simpan,
+  proyekList,
+}: {
+  tutup: () => void;
+  simpan: (args: any) => Promise<any>;
+  proyekList: any[];
+}) {
+  const [tanggalPO, setTanggalPO] = useState(() => {
+    const sekarang = Date.now() + 7 * 3600_000;
+    const d = new Date(sekarang).toISOString().slice(0, 10);
+    return d;
+  });
+  const [series, setSeries] = useState("");
+  const [warna, setWarna] = useState("");
+  const [konveksi, setKonveksi] = useState("");
+  const [jenis, setJenis] = useState<"abaya" | "khimar" | "lainnya">("lainnya");
+  const [proyekId, setProyekId] = useState<string>("tanpa");
+  const [hpp, setHpp] = useState(0);
+  const [jual, setJual] = useState(0);
+  const [catatan, setCatatan] = useState("");
+  const [ukuran, setUkuran] = useState<BarisUkuran[]>(() =>
+    UKURAN_DEFAULT.map((u) => ({ ukuran: u, qtyPO: 0, cutting: 0, finishing: 0, jadi: 0 })),
+  );
+  const [menyimpan, setMenyimpan] = useState(false);
+
+  function pilihProyek(id: string) {
+    setProyekId(id);
+    const p = proyekList.find((x) => String(x._id) === id);
+    if (p) {
+      if (!series && p.series) setSeries(p.series);
+      setHpp(p.targetHPP ?? 0);
+      setJual(p.targetHargaJual ?? 0);
+      if (p.kategori === "Khiban" && jenis === "lainnya") setJenis("khimar");
+    }
+  }
+
+  function ubahUkuran(i: number, patch: Partial<BarisUkuran>) {
+    setUkuran((prev) => prev.map((u, j) => (j === i ? { ...u, ...patch } : u)));
+  }
+
+  async function kirim() {
+    setMenyimpan(true);
+    try {
+      await simpan({
+        tanggalPO: new Date(`${tanggalPO}T00:00:00+07:00`).getTime(),
+        series,
+        warna,
+        konveksi: konveksi || undefined,
+        jenis,
+        proyekId: proyekId === "tanpa" ? undefined : (proyekId as any),
+        ukuran,
+        hppPerPcs: hpp > 0 ? hpp : undefined,
+        hargaJualPerPcs: jual > 0 ? jual : undefined,
+        catatan: catatan || undefined,
+      });
+      toast.success("PO tersimpan.");
+      tutup();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Gagal menyimpan PO.");
+    } finally {
+      setMenyimpan(false);
+    }
+  }
+
+  const totalDipesan = ukuran.reduce((s, u) => s + (Number(u.qtyPO) || 0), 0);
+  const sah = series.trim() !== "" && warna.trim() !== "" && totalDipesan > 0;
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && tutup()}>
+      <DialogContent className="max-h-[92vh] overflow-y-auto rounded-2xl sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>PO Konveksi Baru</DialogTitle>
+        </DialogHeader>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="text-xs">
+            <span className="text-muted-foreground">Tanggal PO</span>
+            <Input type="date" className="mt-1 h-9" value={tanggalPO} onChange={(e) => setTanggalPO(e.target.value)} />
+          </label>
+          <label className="text-xs">
+            <span className="text-muted-foreground">Konveksi (opsional)</span>
+            <Input className="mt-1 h-9" placeholder="mis. Konveksi A" value={konveksi} onChange={(e) => setKonveksi(e.target.value)} />
+          </label>
+          <label className="text-xs">
+            <span className="text-muted-foreground">Series *</span>
+            <Input className="mt-1 h-9" placeholder="mis. Zayna" value={series} onChange={(e) => setSeries(e.target.value)} />
+          </label>
+          <label className="text-xs">
+            <span className="text-muted-foreground">Warna *</span>
+            <Input className="mt-1 h-9" placeholder="mis. Black" value={warna} onChange={(e) => setWarna(e.target.value)} />
+          </label>
+          <label className="text-xs">
+            <span className="text-muted-foreground">Jenis (rekap)</span>
+            <Select value={jenis} onValueChange={(v) => setJenis(v as any)}>
+              <SelectTrigger className="mt-1 h-9"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="lainnya">Lainnya</SelectItem>
+                <SelectItem value="abaya">Abaya</SelectItem>
+                <SelectItem value="khimar">Khimar</SelectItem>
+              </SelectContent>
+            </Select>
+          </label>
+          <label className="text-xs">
+            <span className="text-muted-foreground">Proyek R&D (opsional)</span>
+            <Select value={proyekId} onValueChange={pilihProyek}>
+              <SelectTrigger className="mt-1 h-9"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="tanpa">Tanpa proyek (PO umum)</SelectItem>
+                {proyekList.map((p) => (
+                  <SelectItem key={String(p._id)} value={String(p._id)}>
+                    {p.nama || p.series}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              Kalau linked, HPP & harga jual disarankan dari target proyek.
+            </p>
+          </label>
+          <label className="text-xs">
+            <span className="text-muted-foreground">HPP per pcs (manual, opsional)</span>
+            <Input type="number" min={0} className="mt-1 h-9" value={hpp || ""} onChange={(e) => setHpp(Number(e.target.value) || 0)} />
+          </label>
+          <label className="text-xs">
+            <span className="text-muted-foreground">Harga jual per pcs (opsional)</span>
+            <Input type="number" min={0} className="mt-1 h-9" value={jual || ""} onChange={(e) => setJual(Number(e.target.value) || 0)} />
+          </label>
+        </div>
+
+        {/* Matriks ukuran */}
+        <div className="rounded-xl border border-border/60 p-3">
+          <p className="text-xs font-semibold">Ukuran × jumlah</p>
+          <table className="mt-2 w-full text-sm">
+            <thead>
+              <tr className="text-xs text-muted-foreground">
+                <th className="py-1 text-left font-medium">Ukuran</th>
+                <th className="px-2 text-right font-medium">List PO</th>
+                <th className="px-2 text-right font-medium">Cutting</th>
+                <th className="px-2 text-right font-medium">Finishing</th>
+                <th className="px-2 text-right font-medium">Jadi</th>
+                <th className="w-8" />
+              </tr>
+            </thead>
+            <tbody>
+              {ukuran.map((u, i) => (
+                <tr key={i}>
+                  <td className="py-1 pr-2">
+                    <Input
+                      className="h-8 w-24"
+                      placeholder="mis. S"
+                      value={u.ukuran}
+                      onChange={(e) => ubahUkuran(i, { ukuran: e.target.value })}
+                    />
+                  </td>
+                  {["qtyPO", "cutting", "finishing", "jadi"].map((k) => (
+                    <td key={k} className="px-1 py-1">
+                      <Input
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        className="h-8 w-16 justify-self-end text-right tabular-nums"
+                        value={String((u as any)[k] ?? 0)}
+                        onChange={(e) =>
+                          ubahUkuran(i, { [k]: Number(e.target.value) || 0 } as any)
+                        }
+                      />
+                    </td>
+                  ))}
+                  <td>
+                    {ukuran.length > 1 && (
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        aria-label="Hapus ukuran"
+                        className="text-muted-foreground"
+                        onClick={() => setUkuran((prev) => prev.filter((_, j) => j !== i))}
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <Button
+            size="sm"
+            variant="outline"
+            className="mt-2 gap-1"
+            onClick={() => setUkuran((prev) => [...prev, barisKosong()])}
+          >
+            <Plus className="size-3.5" /> Tambah ukuran
+          </Button>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Ukuran fleksibel — nama bisa bebas (S/M/L/XL/Khiban/Free...).
+            Kolom Cutting/Finishing/Jadi bisa dikosongkan dulu (0) dan diisi
+            belakangan langsung di baris PO.
+          </p>
+        </div>
+
+        <label className="text-xs">
+          <span className="text-muted-foreground">Catatan (opsional)</span>
+          <Input className="mt-1 h-9" value={catatan} onChange={(e) => setCatatan(e.target.value)} />
+        </label>
+
+        <DialogFooter>
+          <Button variant="outline" onClick={tutup}>Batal</Button>
+          <Button disabled={menyimpan || !sah} onClick={() => void kirim()}>
+            {menyimpan ? "Menyimpan…" : "Simpan PO"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
   ChartColumnBig,
+  ClipboardList,
   FlaskConical,
   Gauge,
   LayoutDashboard,
@@ -23,6 +24,7 @@ import { Link, NavLink, Outlet, useNavigate } from "react-router";
 const nav = [
   { to: "/rnd", label: "Ringkasan", icon: LayoutDashboard, end: true },
   { to: "/rnd/pipeline", label: "Pipeline", icon: ChartColumnBig },
+  { to: "/rnd/po", label: "PO Konveksi", icon: ClipboardList },
   { to: "/rnd/performa", label: "Performa", icon: Gauge },
   { to: "/rnd/erp", label: "ERP", icon: RefreshCw },
   { to: "/rnd/pengaturan", label: "Pengaturan", icon: Settings },

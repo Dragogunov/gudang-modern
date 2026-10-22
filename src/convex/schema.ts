@@ -428,6 +428,47 @@ const schema = defineSchema(
       createdBy: v.optional(v.id("users")),
     }).index("by_proyek", ["proyekId"]),
 
+    /* PO KONVEKSI (revisi satu login) — daftar PO produksi dengan matriks
+       ukuran × tahap per baris, seperti sheet "LIST PO KONVEKSI" yang
+       selama ini manual di Google Sheets.
+       - Baris boleh linked ke rnd_proyek (untuk rekap HPP/harga jual dari
+         costing) atau berdiri sendiri (PO umum tanpa proyek).
+       - Breakdown per ukuran fleksibel (nama ukuran bebas per baris):
+         qtyPO (jumlah dipesan) → cutting → finishing → jadi (sudah jadi).
+       - Tahap berupa jumlah (bukan buffer/lock): editor mengisi angka langsung;
+         koreksi tinggal edit inline, riwayat tetap tercatat di rnd_log.
+       - Terkirim ditandai tanggal di baris (bukan per ukuran) — praktis,
+         cocok dengan pembelian yang biasanya dikirim bersamaan. */
+    rnd_po: defineTable({
+      proyekId: v.optional(v.id("rnd_proyek")),
+      tanggalPO: v.number(), // tanggal PO (ms)
+      series: v.string(),
+      warna: v.string(),
+      konveksi: v.optional(v.string()),
+      // jenis untuk rekap QTY Abaya/Khimar (default "lainnya").
+      jenis: v.optional(
+        v.union(v.literal("abaya"), v.literal("khimar"), v.literal("lainnya")),
+      ),
+      // Matriks ukuran × tahap (kolom list PO/jadi dst fleksibel per baris).
+      ukuran: v.array(
+        v.object({
+          ukuran: v.string(), // "S", "M", "L", "XL", "Khiban", "Free", …
+          qtyPO: v.number(), // jumlah pcs dipesan (kolom LIST PO)
+          cutting: v.number(),
+          finishing: v.number(),
+          jadi: v.number(), // sudah jadi (siap kirim/diterima gudang)
+        }),
+      ),
+      tanggalKirim: v.optional(v.number()), // terkirim dari konveksi (ms)
+      // Harga opsional per pcs: otomatis disarankan dari costing proyek
+      // saat linked, tapi boleh ditimpa manual untuk PO tanpa proyek.
+      hppPerPcs: v.optional(v.number()),
+      hargaJualPerPcs: v.optional(v.number()),
+      catatan: v.optional(v.string()),
+      dihapus: v.optional(v.boolean()),
+      createdBy: v.optional(v.id("users")),
+    }).index("by_tanggal", ["tanggalPO"]),
+
     /* GERBANG R&D — login kedua yang terpisah dari akun gudang.
        Satu dokumen (key "rnd") menyimpan hash Kode Masuk R&D (PBKDF2,
        algoritma yg sama dengan PIN atasan), pembatas percobaan, dan

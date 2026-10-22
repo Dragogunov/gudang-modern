@@ -29,7 +29,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { ClipboardList, Plus, Trash2, Truck } from "lucide-react";
+import { BarChart3, ClipboardList, Plus, Trash2, Truck } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
@@ -132,14 +132,37 @@ export default function Po() {
   );
   const [formBaru, setFormBaru] = useState(false);
   const [targetHapus, setTargetHapus] = useState<RowPo | null>(null);
+  // Tab utama: daftar PO atau laporan & KPI periode terpilih.
+  const [tab, setTab] = useState<"po" | "laporan">("po");
 
   return (
     <div className="flex flex-col gap-5">
       {/* header + rekap */}
       <Rekap data={data} bulan={bulan} setBulan={setBulan} bolehEdit={bolehEdit} baru={() => setFormBaru(true)} />
 
-      {/* daftar PO */}
-      {data === undefined ? (
+      {/* Tab: Daftar PO / Laporan & KPI */}
+      <div className="flex items-center gap-1.5">
+        <Button
+          size="sm"
+          variant={tab === "po" ? "default" : "outline"}
+          className="gap-1.5"
+          onClick={() => setTab("po")}
+        >
+          <ClipboardList className="size-4" /> Daftar PO
+        </Button>
+        <Button
+          size="sm"
+          variant={tab === "laporan" ? "default" : "outline"}
+          className="gap-1.5"
+          onClick={() => setTab("laporan")}
+        >
+          <BarChart3 className="size-4" /> Laporan &amp; KPI
+        </Button>
+      </div>
+
+      {tab === "laporan" ? (
+        <LaporanPo data={data} />
+      ) : data === undefined ? (
         <p className="text-sm text-muted-foreground">Memuat PO…</p>
       ) : data.length === 0 ? (
         <Card className="rounded-2xl border-dashed card-soft">
@@ -750,5 +773,210 @@ function FormPo({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Laporan & KPI PO — dihitung dari data periode terpilih (klien)        */
+/* ------------------------------------------------------------------ */
+
+type RekapSeries = {
+  series: string;
+  baris: number;
+  dipesan: number;
+  cutting: number;
+  finishing: number;
+  jadi: number;
+  poTerkirim: number;
+  hppTotal: number;
+  jualTotal: number;
+  hargaLengkap: boolean;
+};
+
+function LaporanPo({ data }: { data?: RowPo[] }) {
+  const rep = useMemo(() => {
+    const rows = data ?? [];
+    let dipesan = 0, cutting = 0, finishing = 0, jadi = 0;
+    let hppTotal = 0, jualTotal = 0, hargaLengkap = true;
+    let poTerkirim = 0;
+    const perSeries = new Map<string, RekapSeries>();
+    for (const r of rows) {
+      if (r.tanggalKirim) poTerkirim += 1;
+      const dipesanBaris = (r.ukuran ?? []).reduce((s, u) => s + (Number(u.qtyPO) || 0), 0);
+      const jadiBaris = (r.ukuran ?? []).reduce((s, u) => s + (Number(u.jadi) || 0), 0);
+      const hppBaris = (r.hppEfektif ?? 0) * jadiBaris;
+      const jualBaris = (r.hargaJualEfektif ?? 0) * jadiBaris;
+      if (r.hppEfektif === undefined || r.hargaJualEfektif === undefined) hargaLengkap = false;
+      hppTotal += hppBaris;
+      jualTotal += jualBaris;
+      dipesan += dipesanBaris;
+      cutting += (r.ukuran ?? []).reduce((s, u) => s + (Number(u.cutting) || 0), 0);
+      finishing += (r.ukuran ?? []).reduce((s, u) => s + (Number(u.finishing) || 0), 0);
+      jadi += jadiBaris;
+      const k = r.series;
+      const g =
+        perSeries.get(k) ??
+        { series: k, baris: 0, dipesan: 0, cutting: 0, finishing: 0, jadi: 0, poTerkirim: 0, hppTotal: 0, jualTotal: 0, hargaLengkap: true };
+      g.baris += 1;
+      g.dipesan += dipesanBaris;
+      g.cutting += (r.ukuran ?? []).reduce((s, u) => s + (Number(u.cutting) || 0), 0);
+      g.finishing += (r.ukuran ?? []).reduce((s, u) => s + (Number(u.finishing) || 0), 0);
+      g.jadi += jadiBaris;
+      if (r.tanggalKirim) g.poTerkirim += 1;
+      g.hppTotal += hppBaris;
+      g.jualTotal += jualBaris;
+      if (r.hppEfektif === undefined || r.hargaJualEfektif === undefined) g.hargaLengkap = false;
+      perSeries.set(k, g);
+    }
+    const marginRp = jualTotal - hppTotal;
+    const marginPct = jualTotal > 0 ? (marginRp / jualTotal) * 100 : undefined;
+    const progres = dipesan > 0 ? (jadi / dipesan) * 100 : undefined;
+    const nilaiBerjalan =
+      rows.reduce((s, r) => {
+        const sisa =
+          (r.ukuran ?? []).reduce((a, u) => a + (Number(u.qtyPO) || 0), 0) -
+          (r.ukuran ?? []).reduce((a, u) => a + (Number(u.jadi) || 0), 0);
+        return s + Math.max(0, sisa) * (r.hppEfektif ?? 0);
+      }, 0);
+    const list = [...perSeries.values()].sort((a, b) => b.jadi - a.jadi);
+    return { dipesan, cutting, finishing, jadi, poTerkirim, hppTotal, jualTotal, marginRp, marginPct, progres, nilaiBerjalan, list, hargaLengkap, total: rows.length };
+  }, [data]);
+
+  if ((data ?? []).length === 0) {
+    return (
+      <Card className="rounded-2xl border-dashed card-soft">
+        <CardContent className="flex flex-col items-center gap-2 p-8 text-center">
+          <BarChart3 className="size-8 text-muted-foreground" />
+          <p className="text-sm font-medium">Belum ada PO di periode ini.</p>
+          <p className="text-xs text-muted-foreground">
+            Laporan mengikuti filter bulan yang dipilih di atas.
+          </p>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      {/* KPI utama */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <RekapCard
+          label="Progres produksi (jadi ÷ dipesan)"
+          nilai={rep.progres !== undefined ? `${rep.progres.toFixed(0)}%` : "—"}
+          sub={`${rep.jadi} dari ${rep.dipesan} pcs`}
+        />
+        <RekapCard
+          label="PO terkirim"
+          nilai={`${rep.poTerkirim} / ${rep.total}`}
+          sub="baris PO"
+        />
+        <RekapCard
+          label="Margin PO"
+          nilai={rep.marginPct !== undefined ? `${rep.marginPct.toFixed(1)}%` : "—"}
+          sub={"Rp " + rupiah(rep.marginRp)}
+        />
+        <RekapCard
+          label="Nilai produksi berjalan"
+          nilai={rupiah(rep.nilaiBerjalan)}
+          sub="sisa dipesan belum jadi × HPP"
+        />
+      </div>
+
+      {/* Progress bar Tahap */}
+      <Card className="rounded-2xl card-soft">
+        <CardContent className="p-4">
+          <p className="text-sm font-semibold">Posisi tahap produksi</p>
+          <div className="mt-2 space-y-2">
+            {[
+              { label: "Cutting", n: rep.cutting },
+              { label: "Finishing", n: rep.finishing },
+              { label: "Sudah jadi", n: rep.jadi },
+            ].map((t) => {
+              const pct = rep.dipesan > 0 ? Math.min(100, (t.n / rep.dipesan) * 100) : 0;
+              return (
+                <div key={t.label}>
+                  <div className="flex justify-between text-xs">
+                    <span className="font-medium">{t.label}</span>
+                    <span className="tabular-nums text-muted-foreground">
+                      {t.n} / {rep.dipesan} pcs
+                    </span>
+                  </div>
+                  <div className="mt-1 h-2 overflow-hidden rounded-full bg-muted">
+                    <div className="h-full rounded-full bg-primary/70" style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Rincian per series */}
+      <Card className="rounded-2xl card-soft">
+        <CardContent className="p-4">
+          <p className="text-sm font-semibold">Rincian per series</p>
+          <div className="mt-2 overflow-x-auto">
+            <table className="w-full min-w-120 text-sm">
+              <thead>
+                <tr className="text-xs text-muted-foreground">
+                  <th className="py-1.5 pr-3 text-left font-medium">Series</th>
+                  <th className="px-2 text-right font-medium">PO</th>
+                  <th className="px-2 text-right font-medium">Dipesan</th>
+                  <th className="px-2 text-right font-medium">Cutting</th>
+                  <th className="px-2 text-right font-medium">Finishing</th>
+                  <th className="px-2 text-right font-medium">Jadi</th>
+                  <th className="px-2 text-right font-medium">Terkirim</th>
+                  <th className="px-2 text-right font-medium">Total HPP</th>
+                  <th className="px-2 text-left font-medium pl-3">Harga jual</th>
+                  <th className="px-2 text-right font-medium">Margin</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rep.list.map((g) => {
+                  const margin = g.jualTotal > 0 && g.hppTotal > 0 ? ((g.jualTotal - g.hppTotal) / g.jualTotal) * 100 : undefined;
+                  return (
+                    <tr key={g.series} className="border-t border-border/50">
+                      <td className="py-1.5 pr-3 font-medium">{g.series}</td>
+                      <td className="px-2 text-right tabular-nums">{g.baris}</td>
+                      <td className="px-2 text-right tabular-nums">{g.dipesan}</td>
+                      <td className="px-2 text-right tabular-nums">{g.cutting}</td>
+                      <td className="px-2 text-right tabular-nums">{g.finishing}</td>
+                      <td className="px-2 text-right tabular-nums font-semibold">{g.jadi}</td>
+                      <td className="px-2 text-right tabular-nums">{g.poTerkirim}/{g.baris}</td>
+                      <td className="px-2 text-right tabular-nums">{g.hppTotal > 0 ? rupiah(g.hppTotal) : "—"}</td>
+                      <td className="pl-3 text-left tabular-nums">{g.jualTotal > 0 ? rupiah(g.jualTotal) : "—"}</td>
+                      <td className="px-2 text-right tabular-nums">
+                        {margin !== undefined ? `${margin.toFixed(0)}%` : "—"}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr className="border-t border-border/70 text-xs font-semibold">
+                  <td className="py-1.5 pr-3">Total</td>
+                  <td className="px-2 text-right tabular-nums">{rep.total}</td>
+                  <td className="px-2 text-right tabular-nums">{rep.dipesan}</td>
+                  <td className="px-2 text-right tabular-nums">{rep.cutting}</td>
+                  <td className="px-2 text-right tabular-nums">{rep.finishing}</td>
+                  <td className="px-2 text-right tabular-nums">{rep.jadi}</td>
+                  <td className="px-2 text-right tabular-nums">{rep.poTerkirim}/{rep.total}</td>
+                  <td className="px-2 text-right tabular-nums">{rep.hppTotal > 0 ? rupiah(rep.hppTotal) : "—"}</td>
+                  <td className="px-2 text-left tabular-nums">{rep.jualTotal > 0 ? rupiah(rep.jualTotal) : "—"}</td>
+                  <td className="px-2 text-right tabular-nums">{rep.marginPct !== undefined ? `${rep.marginPct.toFixed(0)}%` : "—"}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          {!rep.hargaLengkap && (
+            <p className="mt-2 text-xs text-muted-foreground">
+              Ada baris PO tanpa HPP/harga jual — margin hanya dihitung dari
+              baris yang harganya lengkap (isi harga di dialog/PO-nya bila kamu
+              ingin margin seluruhnya terhitung).
+            </p>
+          )}
+        </CardContent>
+      </Card>
+    </div>
   );
 }

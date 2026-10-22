@@ -17,6 +17,7 @@ import {
   ChartColumnBig,
   CircleOff,
   FileBarChart2,
+  FlaskConical,
   LayoutDashboard,
   LogOut,
   MessageCircle,
@@ -91,6 +92,17 @@ export default function AppShell() {
             <div className="mr-1 hidden md:block">
               <LiveClock variant="full" />
             </div>
+            {/* Shortcut Dashboard R&D — cukup login utama (revisi satu login). */}
+            <Link to="/rnd" title="Buka Dashboard R&D">
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Dashboard R&D"
+                className="text-muted-foreground"
+              >
+                <FlaskConical className="size-4" />
+              </Button>
+            </Link>
             <Link to="/dashboard/admin" aria-label="Pengaturan">
               <Button
                 variant="ghost"
@@ -131,6 +143,10 @@ export default function AppShell() {
                   </span>
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => navigate("/rnd")}>
+                  <FlaskConical className="size-4" />
+                  Dashboard R&amp;D
+                </DropdownMenuItem>
                 <DropdownMenuItem onClick={handleSignOut} variant="destructive">
                   <LogOut className="size-4" />
                   Keluar

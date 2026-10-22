@@ -132,7 +132,6 @@ export default function Po() {
   );
   const [formBaru, setFormBaru] = useState(false);
   const [targetHapus, setTargetHapus] = useState<RowPo | null>(null);
-  // Tab utama: daftar PO atau laporan & KPI periode terpilih.
   const [tab, setTab] = useState<"po" | "laporan">("po");
 
   return (

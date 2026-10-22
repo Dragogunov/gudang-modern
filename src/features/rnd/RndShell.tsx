@@ -18,8 +18,10 @@ import {
   LogOut,
   RefreshCw,
   Settings,
+  CircleHelp,
 } from "lucide-react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router";
+import Panduan, { togglePanduan } from "./Panduan";
 
 const nav = [
   { to: "/rnd", label: "Ringkasan", icon: LayoutDashboard, end: true },
@@ -97,6 +99,17 @@ export default function RndShell() {
             <Badge variant="secondary" className="hidden sm:inline-flex">
               {atasan ? "Atasan" : "Editor"}
             </Badge>
+            {/* Panduan penggunaan — dibuka/tutup dari sini. */}
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Panduan penggunaan"
+              title="Panduan penggunaan R&D"
+              onClick={() => togglePanduan()}
+              className="text-muted-foreground"
+            >
+              <CircleHelp className="size-4" />
+            </Button>
             <Link to="/rnd/pengaturan" className="hidden sm:block">
               <Button variant="ghost" size="icon" aria-label="Pengaturan R&D" className="text-muted-foreground">
                 <Settings className="size-4" />
@@ -135,6 +148,8 @@ export default function RndShell() {
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 pb-16 pt-5 sm:px-6 sm:pt-6">
         <Outlet />
       </main>
+
+      <Panduan />
     </div>
   );
 }

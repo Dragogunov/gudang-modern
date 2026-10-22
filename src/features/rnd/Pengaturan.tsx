@@ -7,11 +7,13 @@
  */
 import { api } from "@/convex/_generated/api";
 import { useRndAkses } from "./RndShell";
+import { panduanNonaktif, setPanduanAktif, togglePanduan } from "./Panduan";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Cog, ShieldCheck } from "lucide-react";
+import { CircleHelp, Cog, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useMutation, useQuery } from "convex/react";
@@ -46,6 +48,14 @@ export default function Pengaturan() {
 
   const [form, setForm] = useState<Record<string, string>>({ ...DEFAULT } as any);
   const [menyimpan, setMenyimpan] = useState(false);
+  // Status panduan (localStorage perangkat) — ikut berubah saat diubah
+  // dari panel/tombol "?" lewat event shared.
+  const [panduanMati, setPanduanMati] = useState(() => panduanNonaktif());
+  useEffect(() => {
+    const f = () => setPanduanMati(panduanNonaktif());
+    window.addEventListener("azane:panduan", f);
+    return () => window.removeEventListener("azane:panduan", f);
+  }, []);
 
   useEffect(() => {
     if (pengaturan?.targetMarginPersen !== undefined) {
@@ -119,6 +129,51 @@ export default function Pengaturan() {
               )}
             </>
           )}
+        </CardContent>
+      </Card>
+
+      {/* Saklar panduan penggunaan */}
+      <Card className="card-soft">
+        <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <div className="flex items-start gap-3">
+            <CircleHelp className="mt-0.5 size-4 shrink-0 text-primary" />
+            <div>
+              <p className="text-sm font-semibold">Panduan penggunaan R&amp;D</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Tutorial langkah-per-langkah tiap halaman. Status tersimpan di
+                perangkat ini (tidak di server), dan bisa juga dibuka lewat
+                tombol ? di header.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Badge variant={panduanMati ? "outline" : "secondary"}>
+              {panduanMati ? "Nonaktif" : "Aktif"}
+            </Badge>
+            <Button
+              size="sm"
+              variant="outline"
+              className="gap-1.5"
+              onClick={() => {
+                setPanduanAktif(false); // pastikan status beres lalu buka panel
+                setPanduanAktif(true);
+                togglePanduan();
+              }}
+            >
+              Buka panduan
+            </Button>
+            <Button
+              size="sm"
+              variant={panduanMati ? "default" : "ghost"}
+              className="gap-1.5"
+              onClick={() => {
+                setPanduanAktif(!panduanMati);
+                setPanduanMati(!panduanMati);
+              }}
+            >
+              {panduanMati ? "Aktifkan" : "Nonaktifkan"}
+            </Button>
+          </div>
         </CardContent>
       </Card>
 

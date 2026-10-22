@@ -25,7 +25,86 @@ export const getPengaturan = query({
       .query("rnd_pengaturan")
       .withIndex("by_key", (q: any) => q.eq("key", "rnd"))
       .first();
-    return row ?? { key: "rnd" }; // UI memakai default bila field kosong
+    return row ? { ...row, erpToken: undefined } : { key: "rnd" }; // UI memakai default bila field kosong
+  },
+});
+
+/* ------------------------------------------------------------------
+ * KONSI SPREADSHEET ERP (revisi) — diisi lewat UI halaman ERP.
+ * Token disimpan di database tapi TIDAK PERNAH dikembalikan ke klien.
+ * ------------------------------------------------------------------ */
+
+/** Status koneksi ERP (tanpa token) — untuk halaman ERP. */
+export const statusErpKoneksi = query({
+  args: {},
+  handler: async (ctx: Ctx) => {
+    await requireRndLihat(ctx);
+    const row = (await ctx.db
+      .query("rnd_pengaturan")
+      .withIndex("by_key", (q: any) => q.eq("key", "rnd"))
+      .first()) as Doc<"rnd_pengaturan"> | null;
+    return {
+      terpasang: !!(row?.erpUrl && row?.erpToken),
+      url: row?.erpUrl,
+      // Token tidak dikirim — hanya fakta bahwa sudah ada.
+      tokenAda: !!row?.erpToken,
+    };
+  },
+});
+
+/**
+ * Simpan koneksi ERP (URL Web app Apps Script + token) — hanya atasan.
+ * Token opsional: saat memperbarui URL tanpa mengganti token, token lama
+ * tetap dipakai. Validasi: URL https, token cukup panjang agar rahasia.
+ */
+export const simpanErpKoneksi = mutation({
+  args: { url: v.string(), token: v.optional(v.string()) },
+  handler: async (ctx: Ctx, a) => {
+    const user = await requireRndAtasan(ctx);
+    const url = a.url.trim();
+    const token = a.token?.trim();
+    if (!/^https:\/\//.test(url))
+      throw new Error("URL harus https — URL Web app Apps Script (…/exec).");
+    if (token !== undefined && token.length < 16)
+      throw new Error("Token minimal 16 karakter supaya cukup rahasia.");
+    const existing = (await ctx.db
+      .query("rnd_pengaturan")
+      .withIndex("by_key", (q: any) => q.eq("key", "rnd"))
+      .first()) as Doc<"rnd_pengaturan"> | null;
+    if (!token && !existing?.erpToken)
+      throw new Error("Belum ada token tersimpan — isi token sekaligus.");
+    const vals: Record<string, unknown> = { erpUrl: url };
+    if (token) vals.erpToken = token;
+    if (existing)
+      await ctx.db.patch((existing as Doc<"rnd_pengaturan">)._id, vals as any);
+    else
+      await ctx.db.insert("rnd_pengaturan", { key: "rnd", ...vals } as any);
+    await catatLog(
+      ctx,
+      user,
+      "set_koneksi_erp",
+      "rnd_pengaturan",
+      undefined,
+      `ERP koneksi disetel (${url.slice(0, 60)}…)`,
+    );
+  },
+});
+
+/** Hapus koneksi ERP di database (fallback env di tab Keys tetap berlaku). */
+export const hapusErpKoneksi = mutation({
+  args: {},
+  handler: async (ctx: Ctx) => {
+    const user = await requireRndAtasan(ctx);
+    const existing = (await ctx.db
+      .query("rnd_pengaturan")
+      .withIndex("by_key", (q: any) => q.eq("key", "rnd"))
+      .first()) as Doc<"rnd_pengaturan"> | null;
+    if (!existing) throw new Error("Koneksi ERP di database memang kosong.");
+    await ctx.db.patch((existing as Doc<"rnd_pengaturan">)._id, {
+      erpUrl: undefined,
+      erpToken: undefined,
+    });
+    await catatLog(ctx, user, "hapus_koneksi_erp", "rnd_pengaturan");
   },
 });
 

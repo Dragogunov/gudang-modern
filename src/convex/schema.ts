@@ -603,6 +603,12 @@ const schema = defineSchema(
       batasSkorIde: v.number(), // default 3 (Gate 1)
       toleransiRilis: v.number(), // hari, default 3
       hariSinkronMundur: v.number(), // hari, default 90 (Fase 2)
+
+      // KONSI SPREADSHEET ERP (revisi: diisi lewat UI halaman ERP, bukan
+      // hanya tab Keys). Token rahasia — tidak pernah dikirim ke klien;
+      // koneksi di database dipakai dulu, env (tab Keys) menjadi fallback.
+      erpUrl: v.optional(v.string()),
+      erpToken: v.optional(v.string()),
     }).index("by_key", ["key"]),
   },
   {

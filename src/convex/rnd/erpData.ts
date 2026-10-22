@@ -58,6 +58,21 @@ export const paramInternal = internalQuery({
   },
 });
 
+/**
+ * internalQuery: koneksi ERP (URL + token) dari database — diisi lewat UI
+ * halaman ERP. Token hanya beredar di sisi server, tidak ke klien.
+ */
+export const koneksiInternal = internalQuery({
+  args: {},
+  handler: async (ctx) => {
+    const row = (await ctx.db
+      .query("rnd_pengaturan")
+      .withIndex("by_key", (q: any) => q.eq("key", "rnd"))
+      .first()) as Doc<"rnd_pengaturan"> | null;
+    return { url: row?.erpUrl, token: row?.erpToken };
+  },
+});
+
 /** Upsert satu baris ERP berdasarkan sumberBaris (kunci baris sheet). */
 export const upsertBaris = internalMutation({
   args: { baris: v.any() },

@@ -10,12 +10,15 @@ import { useRndAkses } from "./RndShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   CheckCircle2,
   Cloud,
   Database,
   Download,
+  KeyRound,
   RefreshCw,
   TriangleAlert,
 } from "lucide-react";
@@ -56,6 +59,42 @@ export default function Erp() {
   const sinkron = useMutation((api as any).rnd.erp.sinkronSekarang);
   const [jalan, setJalan] = useState(false);
 
+  /* ---- Koneksi Spreadsheet (revisi: diisi lewat UI, bukan tab Keys) ---- */
+  const koneksi = useQuery((api as any).rnd.pengaturan.statusErpKoneksi, {}) as
+    | { terpasang: boolean; url?: string; tokenAda: boolean }
+    | undefined;
+  const simpanKoneksi = useMutation((api as any).rnd.pengaturan.simpanErpKoneksi);
+  const hapusKoneksi = useMutation((api as any).rnd.pengaturan.hapusErpKoneksi);
+  const [fkUrl, setFkUrl] = useState<string>("");
+  const [fkToken, setFkToken] = useState<string>("");
+  const [simpanKonesi, setSimpanKonesi] = useState(false);
+
+  async function tulisKoneksi() {
+    setSimpanKonesi(true);
+    try {
+      await simpanKoneksi({
+        url: fkUrl,
+        // Token kosong = pertahankan token yang sudah tersimpan.
+        token: fkToken.trim() ? fkToken : undefined,
+      });
+      toast.success("Koneksi tersimpan — siap disinkronkan.");
+      setFkToken(""); // token tidak dijaga di state setelah tersimpan
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Gagal menyimpan koneksi.");
+    } finally {
+      setSimpanKonesi(false);
+    }
+  }
+
+  async function bersihkanKoneksi() {
+    try {
+      await hapusKoneksi({});
+      toast.success("Koneksi di database dihapus (fallback tab Keys berlaku lagi).");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Gagal menghapus koneksi.");
+    }
+  }
+
   useEffect(() => {
     // Status "jalan" dari cron/pradrain sebelumnya; jika sudah lama tak
     // berubah, tidak dipaksa — tampil sebagai info.
@@ -92,6 +131,117 @@ export default function Erp() {
           Sheets — stok, HPP, dan retur tetap berasal dari gudang.
         </p>
       </div>
+
+      {/* Kartu koneksi spreadsheet — diisi atasan, langsung dari aplikasi */}
+      <Card className="rounded-2xl border-border/70 card-soft">
+        <CardContent className="p-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <p className="flex items-center gap-1.5 text-sm font-semibold">
+                <KeyRound className="size-4 text-primary" />
+                Koneksi Spreadsheet ERP
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Sumber omzet di halaman ini: spreadsheet penjualan (Google
+                Sheets) yang dilindungi token. Isi sekali di sini — tidak perlu
+                mengutak-atik tab Keys.
+              </p>
+            </div>
+            {koneksi?.terpasang ? (
+              <Badge className="bg-emerald-600/15 text-emerald-700 dark:text-emerald-400">
+                <CheckCircle2 className="mr-1 size-3" /> Terpasang
+              </Badge>
+            ) : (
+              <Badge variant="outline" className="text-muted-foreground">
+                Belum terpasang di sini
+              </Badge>
+            )}
+          </div>
+
+          {koneksi?.terpasang && koneksi.url && (
+            <p className="mt-2 truncate rounded-lg bg-muted/50 px-2 py-1 text-[11px] text-muted-foreground" title={koneksi.url}>
+              URL aktif: <span className="font-mono">{koneksi.url}</span>
+            </p>
+          )}
+
+          {atasan ? (
+            <>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <div className="grid gap-1.5">
+                  <Label htmlFor="erp-url" className="text-xs">URL Web app Apps Script</Label>
+                  <Input
+                    id="erp-url"
+                    placeholder="https://script.google.com/macros/s/…/exec"
+                    value={fkUrl || koneksi?.url || ""}
+                    onChange={(e) => setFkUrl(e.target.value)}
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="erp-token" className="text-xs">
+                    Token {koneksi?.tokenAda ? "(kosongkan bila tidak ganti)" : "rahasia"}
+                  </Label>
+                  <Input
+                    id="erp-token"
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder={koneksi?.tokenAda ? "•••••••• (tersimpan)" : "Token rahasia, min. 16 karakter"}
+                    value={fkToken}
+                    onChange={(e) => setFkToken(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  disabled={
+                    simpanKonesi ||
+                    (fkToken.trim().length > 0 && fkToken.trim().length < 16)
+                  }
+                  onClick={() => void tulisKoneksi()}
+                >
+                  {simpanKonesi ? "Menyimpan…" : koneksi?.terpasang ? "Perbarui koneksi" : "Simpan koneksi"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={simpanKonesi || !koneksi?.terpasang}
+                  onClick={() => void bersihkanKoneksi()}
+                  className="text-muted-foreground"
+                >
+                  Hapus koneksi di sini
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="gap-1.5"
+                  onClick={() => void jalankanSinkron()}
+                  disabled={jalan}
+                >
+                  <RefreshCw className={jalan ? "size-3.5 animate-spin" : "size-3.5"} /> Coba sinkron
+                </Button>
+              </div>
+              <details className="mt-3 rounded-xl border border-border/60 bg-muted/30 px-3 py-2">
+                <summary className="cursor-pointer text-xs font-medium">
+                  Cara mendapatkan URL &amp; token (sekali saja)
+                </summary>
+                <ol className="mt-2 list-decimal space-y-1 pl-5 text-[11px] leading-5 text-muted-foreground">
+                  <li>Buka spreadsheet ERP → menu <b>Extensions</b> → <b>Apps Script</b>.</li>
+                  <li>Salin isi file <span className="font-mono">erp/apps-script-endpoint.gs</span> ke Code.gs (mengganti isinya).</li>
+                  <li>Project Settings → Script Properties → tambah properti <span className="font-mono">ERP_TOKEN</span> = token rahasia (min. 32 karakter).</li>
+                  <li>Deploy → New deployment → Web app: Execute as <b>Me</b>, akses <b>Anyone</b>.</li>
+                  <li>Salin URL deployment (akhiran /exec) ke kolom atas; token yang sama ke kolom token → Simpan.</li>
+                  <li>Klik <b>Coba sinkron</b> — kalau gagal, pesannya ditampilkan di kartu status di bawah.</li>
+                </ol>
+              </details>
+            </>
+          ) : (
+            <p className="mt-2 text-xs text-muted-foreground">
+              Hanya atasan yang bisa mengubah koneksi. Bila sudah terset lewat
+              env (tab Keys), sinkron tetap berjalan tanpa pengaturan di sini.
+            </p>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Kartu status sinkron */}
       <Card className="rounded-2xl border-border/70 card-soft">

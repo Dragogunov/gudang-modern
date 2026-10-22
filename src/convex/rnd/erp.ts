@@ -96,12 +96,14 @@ export const sinkronCron = internalAction({
 async function prosesSinkron(
   ctx: any,
   dipicuOleh: "cron" | "manual",
-): Promise<{ jumlahBaris: number; tanggalAgregat: number }> {
-  const mulaiId = await ctx.runMutation(internal.rnd.erpData.mulaiSinkronLog, {
-    dipicuOleh,
-  });
+): Promise<{ jumlahBaris: number; tanggalAgregat: number }> {    const mulaiId = await ctx.runMutation(internal.rnd.erpData.mulaiSinkronLog, {
+      dipicuOleh,
+    });
   try {
-    const { url, token } = ambilEnv();
+    // Koneksi di database (diisi lewat UI halaman ERP) dipakai dulu;
+    // kalau kosong satu-duanya, jatuh ke env tab Keys sebagai fallback.
+    const koneksiDb = await ctx.runQuery(internal.rnd.erpData.koneksiInternal, {});
+    const { url, token } = ambilEnv(koneksiDb ?? {});
     const param = await ctx.runQuery(internal.rnd.erpData.paramInternal, {});
     const tanggapan = await fetch(
       `${url}${url.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}&sejak=${sejakMundur(param)}`,
@@ -156,16 +158,19 @@ async function prosesSinkron(
   }
 }
 
-/** Baca nilai env dengan pesan kesalahan yang jelas bila belum diisi. */
-function ambilEnv(): { url: string; token: string } {
-  const url = (process.env.ERP_URL ?? "").trim();
-  const token = (process.env.ERP_TOKEN ?? "").trim();
+/**
+ * Resolusi koneksi: database dulu (isi lewat UI), env tab Keys sebagai
+ * fallback per field. Pesan kesalahan jelas bila tidak ada dua-duanya.
+ */
+function ambilEnv(db: { url?: string; token?: string }): { url: string; token: string } {
+  const url = ((db.url?.trim() || process.env.ERP_URL) ?? "").trim();
+  const token = ((db.token?.trim() || process.env.ERP_TOKEN) ?? "").trim();
   if (!url || !token)
     throw new Error(
-      "ERP belum terhubung — isi ERP_URL dan ERP_TOKEN di tab Keys Freebuff.",
+      "ERP belum terhubung — isi URL Spreadsheet dan Token di halaman ERP (kartu Koneksi Spreadsheet), atau ERP_URL + ERP_TOKEN di tab Keys Freebuff.",
     );
   if (!/^https:\/\//.test(url))
-    throw new Error("ERP_URL harus berupa URL https (Web app Apps Script).");
+    throw new Error("URL ERP harus https (URL Web app Apps Script …/exec).");
   return { url, token };
 }
 

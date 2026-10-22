@@ -26,10 +26,8 @@ async function aksesRnd(ctx: Ctx) {    const userId = (await getAuthUserId(ctx a
   const user = await ctx.db.get(userId);
   if (!user) throw new Error("Akun tidak ditemukan.");
   if (user.blocked) throw new Error("Akun Anda diblokir. Hubungi atasan.");
-  const penuh = user.warehouseRole === "supervisor";
-  const izin = penuh ? "penuh" : (user.rndIzin ?? "tanpa");
-  if (izin !== "penuh" && izin !== "edit" && izin !== "lihat")
-    throw new Error("Anda tidak punya izin akses Dashboard R&D.");
+  // Revisi satu login: semua akun aktif boleh membaca performa R&D.
+  const izin = user.warehouseRole === "supervisor" ? "penuh" : "edit";
   return { user, izin };
 }
 

@@ -69,9 +69,8 @@ export default function ChatProyek({ proyekId }: { proyekId: string }) {
     }
   }
 
-  const kandidataTag = (tim ?? []).filter(
-    (u) => u.rndIzin !== "tanpa" || u.warehouseRole === "supervisor",
-  );
+  // Revisi satu login: semua anggota akun aktif bisa di-tag (yang diblokir tidak).
+  const kandidataTag = (tim ?? []).filter((u) => !u.blocked);
 
   return (
     <Card className="card-soft">

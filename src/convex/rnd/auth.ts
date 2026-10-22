@@ -1,14 +1,14 @@
 /**
- * Keamanan Dashboard R&D (revisi lampiran §PERAN).
- * - Peran gudang tetap: pegawai/atasan (users.warehouseRole).
- * - Izin R&D: users.rndIzin = "tanpa" | "lihat" | "edit";
- *   undefined dianggap "tanpa" (semua pengguna lama otomatis).
- * - ATASAN SELALU akses penuh R&D tanpa perlu izin ditambahkan.
- * - Pengguna diblokir otomatis kehilangan akses (helper sama).
+ * Keamanan Dashboard R&D — REVISI SATU LOGIN.
+ * Cukup SEKALI login (akun utama aplikasi) untuk masuk semua dashboard,
+ * termasuk R&D — tidak ada lagi izin extra (rndIzin) maupun gerbang
+ * kode/login kedua. Yang tetap dijunjung:
+ * - Pengguna diblokir otomatis kehilangan akses.
+ * - Peran gudang tetap menentukan aksi khusus atasan (persetujuan gate,
+ *   parameter, dll). Perbedaan hanya "penuh" (atasan) vs "edit" (lainnya).
  */
 import { getAuthUserId } from "@convex-dev/auth/server";
 import type { Doc, Id } from "../_generated/dataModel";
-import { pastikanGerbangTerbuka } from "./gerbangData";
 
 export type Ctx = { db: any };
 
@@ -28,52 +28,39 @@ export async function requireLogin(ctx: Ctx): Promise<Doc<"users">> {
 /**
  * Hitung akses R&D seorang pengguna:
  * - atasan (supervisor) → "penuh"
- * - izin "edit" → "edit"
- * - izin "lihat" / lainnya → "lihat"
- * - tanpa izin → null (tidak boleh masuk halaman R&D sama sekali)
+ * - pengguna login lainnya → "edit" (semua akun aktif boleh masuk R&D)
+ * (kolom users.rndIzin tidak lagi dipakai; kolom tetap ada agar data lama
+ * tidak perlu dimodifikasi.)
  */
-export function aksesRnd(user: Doc<"users">): Akses | null {
+export function aksesRnd(user: Doc<"users">): Akses {
   if (user.warehouseRole === "supervisor") return "penuh";
-  const izin = user.rndIzin;
-  if (izin === "edit") return "edit";
-  if (izin === "lihat") return "lihat";
-  return null;
+  return "edit";
 }
 
-/** Untuk halaman/lihat: pastikan login + izin minimal "lihat". */
+/** Untuk halaman/lihat: cukup login (akun aktif, tidak diblokir). */
 export async function requireRndLihat(ctx: Ctx): Promise<Doc<"users">> {
-  const user = await requireLogin(ctx);
-  if (aksesRnd(user) === null)
-    throw new Error("Anda tidak punya izin akses Dashboard R&D.");
-  return user;
+  return await requireLogin(ctx);
 }
 
 /**
- * Untuk tulis (input proyek/sampel/costing): izin "edit" atau atasan,
- * PLUS gerbang kode R&D harus terbuka (login kedua, khusus R&D).
+ * Untuk tulis (input proyek/sampel/costing): cukup login satu kali.
+ * Akun aktif apa pun boleh mengisi; keputusan khusus tetap milik atasan.
  */
 export async function requireRndEdit(ctx: Ctx): Promise<Doc<"users">> {
-  const user = await requireLogin(ctx);
-  const akses = aksesRnd(user);
-  if (akses !== "edit" && akses !== "penuh")
-    throw new Error("Akses ditolak: butuh izin edit atau atasan.");
-  await pastikanGerbangTerbuka(ctx, user);
-  return user;
+  return await requireLogin(ctx);
 }
 
 /**
- * Untuk aksi penuh (gate, pengaturan, sinkron ERP, kelola izin tim):
- * atasan + gerbang kode R&D terbuka.
- * lewati=true: hanya untuk mengelola kode gerbang itu sendiri.
+ * Untuk aksi khusus atasan (persetujuan gate, parameter, sinkron ERP).
+ * Parameter opsi lama (lewatiGerbang) diabaikan sejak revisi satu login.
  */
 export async function requireRndAtasan(
   ctx: Ctx,
-  opsi?: { lewatiGerbang?: boolean },
+  _opsi?: { lewatiGerbang?: boolean },
 ): Promise<Doc<"users">> {
   const user = await requireLogin(ctx);
   if (user.warehouseRole !== "supervisor")
     throw new Error("Akses ditolak: hanya atasan.");
-  await pastikanGerbangTerbuka(ctx, user, opsi?.lewatiGerbang === true);
   return user;
 }
 

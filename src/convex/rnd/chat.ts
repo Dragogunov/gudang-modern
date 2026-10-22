@@ -2,7 +2,7 @@
  * Utas chat per proyek R&D (Fase 3) — tabel sendiri `rnd_chat`, BUKAN
  * menambah kolom ke chatMessages gudang (keputusan lampiran §5.7).
  * Komponen UI memakai pola serupa ChatSidebar tetapi sumber data terpisah.
- * Gerbang kode R&D ikut dijunjung lewat requireRndEdit untuk penulisan.
+ * Penulisan cukup login utama (requireRndEdit, revisi satu login).
  */
 import { v } from "convex/values";
 import { mutation, query } from "../_generated/server";

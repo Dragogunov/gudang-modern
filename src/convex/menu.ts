@@ -51,8 +51,8 @@ export const gudangStats = query({
 });
 
 /**
- * Statistik Dashboard R&D — null bila belum masuk / tidak punya izin R&D.
- * Izin memakai aturan yang sama dengan halaman R&D (atasan selalu boleh).
+ * Statistik Dashboard R&D — null bila belum masuk. Revisi satu login:
+ * setiap akun aktif boleh melihat kartu & statistik R&D.
  */
 export const rndStats = query({
   args: {},
@@ -61,8 +61,6 @@ export const rndStats = query({
     if (userId === null) return null;
     const user = await ctx.db.get(userId);
     if (!user || user.blocked) return null;
-    if (user.warehouseRole !== "supervisor" && user.rndIzin !== "lihat" && user.rndIzin !== "edit")
-      return null;
 
     const proyek = ((await ctx.db.query("rnd_proyek").collect()) as Doc<"rnd_proyek">[]).filter(
       (p) => !p.dihapus && p.tahap !== "Dibatalkan",

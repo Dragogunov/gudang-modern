@@ -10,7 +10,6 @@ import {
   FlaskConical,
   Layers,
   LogOut,
-  ScrollText,
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { Link } from "react-router";
@@ -36,9 +35,8 @@ export default function Landing() {
   const rndStats = useQuery(api.menu.rndStats, {});
 
   const sudahMasuk = !isLoading && isAuthenticated;
-  const rndIzin = user?.rndIzin ?? "tanpa";
-  const atasan = user?.warehouseRole === "supervisor";
-  const bolehRnd = atasan || rndIzin === "lihat" || rndIzin === "edit";
+  // Revisi satu login: setiap akun aktif langsung bisa membuka Dashboard R&D.
+  const bolehRnd = sudahMasuk;
 
   return (
     <motion.div
@@ -192,9 +190,9 @@ export default function Landing() {
               <p className="mt-1 text-sm leading-6 text-muted-foreground">
                 Untuk tim pengembangan produk: pipeline Ide→Rilis, sampel &amp;
                 costing, gate berizin atasan, produksi tertaut batch gudang,
-                dan omzet ERP. Membukanya butuh{" "}
-                <span className="font-medium text-foreground">kode gerbang R&amp;D</span>{" "}
-                terpisah dari login utama.
+                dan omzet ERP. Membukanya cukup{" "}
+                <span className="font-medium text-foreground">login utama</span> —
+                satu kali masuk untuk semua dashboard.
               </p>
 
               <div className="mt-4 grid grid-cols-3 gap-2 text-center">
@@ -220,18 +218,8 @@ export default function Landing() {
                       label="Sinkron ERP"
                     />
                   </>
-                ) : sudahMasuk && !bolehRnd ? (
-                  <div className="col-span-3 rounded-xl border border-dashed border-border/60 bg-muted/30 px-3 py-3 text-xs text-muted-foreground">
-                    <p className="flex items-center justify-center gap-1.5">
-                      <ScrollText className="size-3.5" />
-                      Anda belum punya izin R&amp;D.
-                    </p>
-                    <p className="mt-0.5">
-                      Minta atasan memberikan izin (Pengaturan → Tim, dengan PIN).
-                    </p>
-                  </div>
                 ) : (
-                  <AkunPerlu label="Izin ditentukan atasan setelah masuk" />
+                  <AkunPerlu label="Masuk untuk membuka Dashboard R&D" />
                 )}
               </div>
 
@@ -241,7 +229,7 @@ export default function Landing() {
                   (bolehRnd ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground")
                 }
               >
-                {bolehRnd ? "Buka Dashboard R&D" : "Cek izin R&D saya"}
+                {bolehRnd ? "Buka Dashboard R&D" : "Masuk untuk membuka"}
                 <span className="transition-transform group-hover:translate-x-1">→</span>
               </div>
             </Link>
@@ -256,7 +244,7 @@ export default function Landing() {
               {[
                 "Produksi R&D ↔ batch FIFO gudang",
                 "Omzet ERP → Performa R&D",
-                "Izin diatur atasan dengan PIN",
+                "Satu login, semua dashboard",
                 "Akun & login yang sama",
               ].map((t) => (
                 <span key={t} className="flex items-center gap-1.5">

@@ -46,13 +46,14 @@ function rupiah(n: number): string {
 
 export default function Erp() {
   const { atasan } = useRndAkses();
-  const status = useQuery((api as any).rnd.erp.statusSinkron, {}) as any;
+  // statusSinkron & rekonsiliasi terdapat di modul erpData (bukan erp).
+  const status = useQuery((api as any).rnd.erpData.statusSinkron, {}) as any;
   const statusPengaturan = useQuery((api as any).rnd.pengaturan.getPengaturan, {}) as any;
 
   const [hari, setHari] = useState(30);
   const periode = useMemo(() => ({ start: Date.now() - hari * DAY, end: Date.now() }), [hari]);
   const rekonsiliasi = useQuery(
-    (api as any).rnd.erp.rekonsiliasi,
+    (api as any).rnd.erpData.rekonsiliasi,
     periode as any,
   ) as any;
 
@@ -437,7 +438,7 @@ export default function Erp() {
                       key={h.tanggal}
                       title={`${h.tanggal}: ERP ${h.qtyErp} · gudang ${h.qtyGudang}`}
                       className={
-                        "roundunded-xl rounded-lg px-2 py-1 text-[10px] font-medium tabular-nums " +
+                        "rounded-lg px-2 py-1 text-[10px] font-medium tabular-nums " +
                         (h.qtyErp === h.qtyGudang
                           ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
                           : "border border-amber-500/40 text-amber-700 dark:text-amber-400")

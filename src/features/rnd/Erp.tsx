@@ -144,8 +144,9 @@ export default function Erp() {
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
                 Sumber omzet di halaman ini: spreadsheet penjualan (Google
-                Sheets) yang dilindungi token. Isi sekali di sini — tidak perlu
-                mengutak-atik tab Keys.
+                Sheets). Konversi — cukup tempel link spreadsheet yang
+                di-share "Anyone with the link"; tanpa Apps Script, tanpa token.
+                (Jalur Apps Script bertoken tetap didukung.)
               </p>
             </div>
             {koneksi?.terpasang ? (
@@ -169,23 +170,25 @@ export default function Erp() {
             <>
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <div className="grid gap-1.5">
-                  <Label htmlFor="erp-url" className="text-xs">URL Web app Apps Script</Label>
+                  <Label htmlFor="erp-url" className="text-xs">
+                    URL Spreadsheet Google (atau URL Web app Apps Script)
+                  </Label>
                   <Input
                     id="erp-url"
-                    placeholder="https://script.google.com/macros/s/…/exec"
+                    placeholder="https://docs.google.com/spreadsheets/d/…"
                     value={fkUrl || koneksi?.url || ""}
                     onChange={(e) => setFkUrl(e.target.value)}
                   />
                 </div>
                 <div className="grid gap-1.5">
                   <Label htmlFor="erp-token" className="text-xs">
-                    Token {koneksi?.tokenAda ? "(kosongkan bila tidak ganti)" : "rahasia"}
+                    Token {koneksi?.tokenAda ? "(kosongkan bila tidak ganti)" : "(opsional — hanya untuk jalur Apps Script)"}
                   </Label>
                   <Input
                     id="erp-token"
                     type="password"
                     autoComplete="new-password"
-                    placeholder={koneksi?.tokenAda ? "•••••••• (tersimpan)" : "Token rahasia, min. 16 karakter"}
+                    placeholder={koneksi?.tokenAda ? "•••••••• (tersimpan)" : "Kosongkan bila memakai link spreadsheet"}
                     value={fkToken}
                     onChange={(e) => setFkToken(e.target.value)}
                   />
@@ -223,15 +226,21 @@ export default function Erp() {
               </div>
               <details className="mt-3 rounded-xl border border-border/60 bg-muted/30 px-3 py-2">
                 <summary className="cursor-pointer text-xs font-medium">
-                  Cara mendapatkan URL &amp; token (sekali saja)
+                  Cara mengisi koneksi (pilih salah satu jalur)
                 </summary>
-                <ol className="mt-2 list-decimal space-y-1 pl-5 text-[11px] leading-5 text-muted-foreground">
-                  <li>Buka spreadsheet ERP → menu <b>Extensions</b> → <b>Apps Script</b>.</li>
-                  <li>Salin isi file <span className="font-mono">erp/apps-script-endpoint.gs</span> ke Code.gs (mengganti isinya).</li>
-                  <li>Project Settings → Script Properties → tambah properti <span className="font-mono">ERP_TOKEN</span> = token rahasia (min. 32 karakter).</li>
+                <p className="mt-2 text-[11px] font-semibold">Jalur A — Spreadsheet Google (paling mudah, direkomendasikan)</p>
+                <ol className="mt-1 list-decimal space-y-1 pl-5 text-[11px] leading-5 text-muted-foreground">
+                  <li>Buka spreadsheet ERP → tombol <b>Share</b> → General access: <b>Anyone with the link</b> → <b>Viewer</b>.</li>
+                  <li>Salin URL dari kolom alamat browser (https://docs.google.com/spreadsheets/d/…).</li>
+                  <li>Tempel di kolom URL — Token dibiarkan kosong → <b>Simpan koneksi</b>.</li>
+                  <li>Tekan <b>Coba sinkron</b> — kalau gagal, pesannya muncul di kartu Status koneksi.</li>
+                </ol>
+                <p className="mt-2 text-[11px] font-semibold">Jalur B — Web app Apps Script (bertoken)</p>
+                <ol className="mt-1 list-decimal space-y-1 pl-5 text-[11px] leading-5 text-muted-foreground">
+                  <li>Pasang <span className="font-mono">erp/apps-script-endpoint.gs</span> di spreadsheet (header baris 3, data mulai baris 4).</li>
+                  <li>Script Properties → properti <span className="font-mono">ERP_TOKEN</span> (min. 32 karakter).</li>
                   <li>Deploy → New deployment → Web app: Execute as <b>Me</b>, akses <b>Anyone</b>.</li>
-                  <li>Salin URL deployment (akhiran /exec) ke kolom atas; token yang sama ke kolom token → Simpan.</li>
-                  <li>Klik <b>Coba sinkron</b> — kalau gagal, pesannya ditampilkan di kartu status di bawah.</li>
+                  <li>Tempel URL …/exec + token → Simpan.</li>
                 </ol>
               </details>
             </>
@@ -312,14 +321,12 @@ export default function Erp() {
 
           {/* Petunjuk kredensial */}
           <div className="mt-3 rounded-xl border border-dashed border-border/60 bg-muted/30 p-3 text-xs text-muted-foreground">
-            <p className="font-medium text-foreground">Kredensial (tab Keys Freebuff):</p>
+            <p className="font-medium text-foreground">Kredensial sisi server (tab Keys Freebuff, opsional):</p>
             <p className="mt-1">
-              <span className="font-mono">ERP_URL</span> — Web app URL Apps Script
-              (pasang file <span className="font-mono">erp/apps-script-endpoint.gs</span>).
+              <span className="font-mono">ERP_URL</span> — dipakai bila koneksi belum diisi dari UI: URL spreadsheet Google (Share: Anyone with the link) atau Web app Apps Script.
             </p>
             <p>
-              <span className="font-mono">ERP_TOKEN</span> — token rahasia yang sama
-              di Script Properties.
+              <span className="font-mono">ERP_TOKEN</span> — hanya untuk jalur Apps Script.
             </p>
             <p className="mt-1">
               Rentang tarik: {statusPengaturan?.hariSinkronMundur ?? 90} hari mundur

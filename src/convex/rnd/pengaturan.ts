@@ -44,7 +44,8 @@ export const statusErpKoneksi = query({
       .withIndex("by_key", (q: any) => q.eq("key", "rnd"))
       .first()) as Doc<"rnd_pengaturan"> | null;
     return {
-      terpasang: !!(row?.erpUrl && row?.erpToken),
+      // Jalur spreadsheet hanya butuh URL; jalur Apps Script butuh token juga.
+      terpasang: !!row?.erpUrl,
       url: row?.erpUrl,
       // Token tidak dikirim — hanya fakta bahwa sudah ada.
       tokenAda: !!row?.erpToken,
@@ -64,15 +65,20 @@ export const simpanErpKoneksi = mutation({
     const url = a.url.trim();
     const token = a.token?.trim();
     if (!/^https:\/\//.test(url))
-      throw new Error("URL harus https — URL Web app Apps Script (…/exec).");
+      throw new Error("URL harus https — link spreadsheet Google atau URL Web app Apps Script (…/exec).");
     if (token !== undefined && token.length < 16)
       throw new Error("Token minimal 16 karakter supaya cukup rahasia.");
     const existing = (await ctx.db
       .query("rnd_pengaturan")
       .withIndex("by_key", (q: any) => q.eq("key", "rnd"))
       .first()) as Doc<"rnd_pengaturan"> | null;
-    if (!token && !existing?.erpToken)
-      throw new Error("Belum ada token tersimpan — isi token sekaligus.");
+    // Jalur spreadsheet Google cukup URL (Tanpa token); jalur Apps
+    // Script wajib token.
+    const sheets = /docs\.google\.com\/spreadsheets\//.test(url);
+    if (!sheets && !token && !existing?.erpToken)
+      throw new Error(
+        "Token belum ada tersimpan — untuk jalur Apps Script isi token sekaligus; untuk jalur spreadsheet tempel URL Google Sheets.",
+      );
     const vals: Record<string, unknown> = { erpUrl: url };
     if (token) vals.erpToken = token;
     if (existing)

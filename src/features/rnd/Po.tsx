@@ -29,7 +29,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { BarChart3, ClipboardList, Plus, Trash2, Truck } from "lucide-react";
+import { BarChart3, ChevronRight, ClipboardList, MoveRight, Plus, Trash2, Truck } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
@@ -108,6 +108,38 @@ const UKURAN_DEFAULT = ["S", "M", "L", "XL", "Khiban"];
 
 function barisKosong(): BarisUkuran {
   return { ukuran: "", qtyPO: 0, cutting: 0, finishing: 0, jadi: 0 };
+}
+
+const NAMA_TAHAP = ["List PO", "Cutting", "Finishing", "Jadi"] as const;
+
+/**
+ * Sisa qty yang belum maju ke tahap berikutnya: tahap pertama yang
+ * "belum penuh" (mis. Cutting 0 dari List PO 100 → sisa 100 pcs).
+ * null bila semua qty sudah sampai tahap Jadi.
+ */
+function sisaTahap(u: BarisUkuran): { dari: string; ke: string; jumlah: number } | null {
+  const a = [u.qtyPO, u.cutting, u.finishing, u.jadi].map((n) => Number(n) || 0);
+  for (let s = 0; s < 3; s++) {
+    const sisa = a[s] - a[s + 1];
+    if (sisa > 0)
+      return { dari: NAMA_TAHAP[s], ke: NAMA_TAHAP[s + 1], jumlah: sisa };
+  }
+  return null;
+}
+
+/** Salinan baris ukuran dengan sisa tahap pertama dipindahkan penuh. */
+function majuTahap(u: BarisUkuran): BarisUkuran | null {
+  const info = sisaTahap(u);
+  if (!info) return null;
+  const a = [u.qtyPO, u.cutting, u.finishing, u.jadi].map((n) => Number(n) || 0);
+  for (let s = 0; s < 3; s++) {
+    const sisa = a[s] - a[s + 1];
+    if (sisa > 0) {
+      a[s + 1] += sisa;
+      return { ukuran: u.ukuran, qtyPO: a[0], cutting: a[1], finishing: a[2], jadi: a[3] };
+    }
+  }
+  return null; // tidak terjadi bila info ada
 }
 
 export default function Po() {
@@ -399,6 +431,43 @@ function BarisPo({
     setDraf((prev) => ({ ...prev, [row._id]: { ukuran: base, tanggalKirim: nilai } }));
   }
 
+  /** Simpan langsung dengan matriks ukuran yang sudah dimajukan. */
+  async function simpanUkuran(next: BarisUkuran[]) {
+    try {
+      await simpan({ ...dataLengkap(), ukuran: next } as any);
+      toast.success("Qty berhasil dipindahkan.");
+      setDraf((prev) => {
+        const { [row._id]: _, ...rest } = prev;
+        return rest;
+      });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Gagal menyimpan.");
+    }
+  }
+
+  /** Tombol ➜ satu ukuran: pindahkan sisa tahap pertama penuh. */
+  async function majuSatu(i: number, after: BarisUkuran, info: { dari: string; ke: string; jumlah: number }) {
+    const next = ukuranLive.map((u, j) => (j === i ? after : u));
+    await simpanUkuran(next);
+    toast.info(`${after.ukuran}: ${info.jumlah} pcs ${info.dari} → ${info.ke}.`);
+  }
+
+  /** Tombol "Pindah tahap" kartu: majukan semua ukuran sekaligus. */
+  async function majuSemua() {
+    let berubah = 0;
+    const next = ukuranLive.map((u) => {
+      const m = majuTahap(u);
+      if (m) berubah++;
+      return m ?? u;
+    });
+    if (!berubah) {
+      toast.info("Semua qty sudah sampai tahap Jadi.");
+      return;
+    }
+    await simpanUkuran(next);
+    toast.info(`${berubah} ukuran maju satu tahap.`);
+  }
+
   async function toggleKirim() {
     const baru = tanggalKirimLive ? undefined : Date.now();
     ubahKirim(baru);
@@ -417,9 +486,14 @@ function BarisPo({
   }
 
   const totalDipesan = ukuranLive.reduce((s, u) => s + (Number(u.qtyPO) || 0), 0);
+  const totalCut = ukuranLive.reduce((s, u) => s + (Number(u.cutting) || 0), 0);
+  const totalFin = ukuranLive.reduce((s, u) => s + (Number(u.finishing) || 0), 0);
   const totalJadi = ukuranLive.reduce((s, u) => s + (Number(u.jadi) || 0), 0);
   const totalHpp = row.hppEfektif ? totalJadi * row.hppEfektif : undefined;
   const totalJual = row.hargaJualEfektif ? totalJadi * row.hargaJualEfektif : undefined;
+  // Total HPP & harga jual per tahap (qty tahap × harga per pcs).
+  const hppTahap = (n: number) => (row.hppEfektif ? row.hppEfektif * n : undefined);
+  const jualTahap = (n: number) => (row.hargaJualEfektif ? row.hargaJualEfektif * n : undefined);
 
   const labelJenis =
     row.jenis === "abaya" ? "Abaya" : row.jenis === "khimar" ? "Khimar" : "Lainnya";
@@ -456,6 +530,16 @@ function BarisPo({
           </div>
           {bolehEdit && (
             <div className="flex items-center gap-1.5">
+              <Button
+                size="sm"
+                variant="outline"
+                className="gap-1.5 text-xs"
+                title="Pindahkan sisa qty tiap ukuran ke tahap berikutnya (PO → Cutting → Finishing → Jadi)"
+                onClick={() => void majuSemua()}
+              >
+                <MoveRight className="size-3.5" />
+                Pindah tahap
+              </Button>
               <Button
                 size="sm"
                 variant="outline"
@@ -511,7 +595,32 @@ function BarisPo({
                       </td>
                     );
                   })}
-                  <td />
+                  <td className="px-1 py-1 text-right">
+                    {bolehEdit &&
+                      (() => {
+                        const info = sisaTahap(u);
+                        return (
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="size-7 text-muted-foreground"
+                            disabled={!info}
+                            aria-label="Pindahkan ke tahap berikutnya"
+                            title={
+                              info
+                                ? `${info.jumlah} pcs ${info.dari} → ${info.ke}`
+                                : "Semua qty sudah di tahap Jadi"
+                            }
+                            onClick={() => {
+                              const m = majuTahap(u);
+                              if (m && info) void majuSatu(i, m, info);
+                            }}
+                          >
+                            <ChevronRight className="size-4" />
+                          </Button>
+                        );
+                      })()}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -519,13 +628,27 @@ function BarisPo({
               <tr className="border-t border-border/70 text-xs font-semibold">
                 <td className="py-1.5 pr-3">Total</td>
                 <td className="px-2 py-1.5 text-right tabular-nums">{totalDipesan}</td>
-                <td className="px-2 py-1.5 text-right tabular-nums">
-                  {ukuranLive.reduce((s, u) => s + (Number(u.cutting) || 0), 0)}
-                </td>
-                <td className="px-2 py-1.5 text-right tabular-nums">
-                  {ukuranLive.reduce((s, u) => s + (Number(u.finishing) || 0), 0)}
-                </td>
+                <td className="px-2 py-1.5 text-right tabular-nums">{totalCut}</td>
+                <td className="px-2 py-1.5 text-right tabular-nums">{totalFin}</td>
                 <td className="px-2 py-1.5 text-right tabular-nums">{totalJadi}</td>
+                <td />
+              </tr>
+              <tr className="text-[11px] text-muted-foreground">
+                <td className="py-1 pr-3">Total HPP</td>
+                {[totalDipesan, totalCut, totalFin, totalJadi].map((n, k) => (
+                  <td key={k} className="px-2 py-1 text-right tabular-nums">
+                    {rupiah(hppTahap(n))}
+                  </td>
+                ))}
+                <td />
+              </tr>
+              <tr className="text-[11px] text-muted-foreground">
+                <td className="py-1 pr-3">Total harga jual</td>
+                {[totalDipesan, totalCut, totalFin, totalJadi].map((n, k) => (
+                  <td key={k} className="px-2 py-1 text-right tabular-nums">
+                    {rupiah(jualTahap(n))}
+                  </td>
+                ))}
                 <td />
               </tr>
             </tfoot>
@@ -798,19 +921,31 @@ function LaporanPo({ data }: { data?: RowPo[] }) {
     let dipesan = 0, cutting = 0, finishing = 0, jadi = 0;
     let hppTotal = 0, jualTotal = 0, hargaLengkap = true;
     let poTerkirim = 0;
+    // Nilai per tahap: qty tahap × HPP/harga jual per pcs.
+    let hppDipesan = 0, jualDipesan = 0;
+    let hppCutting = 0, jualCutting = 0;
+    let hppFinishing = 0, jualFinishing = 0;
     const perSeries = new Map<string, RekapSeries>();
     for (const r of rows) {
       if (r.tanggalKirim) poTerkirim += 1;
       const dipesanBaris = (r.ukuran ?? []).reduce((s, u) => s + (Number(u.qtyPO) || 0), 0);
       const jadiBaris = (r.ukuran ?? []).reduce((s, u) => s + (Number(u.jadi) || 0), 0);
+      const cuttingBaris = (r.ukuran ?? []).reduce((s, u) => s + (Number(u.cutting) || 0), 0);
+      const finishingBaris = (r.ukuran ?? []).reduce((s, u) => s + (Number(u.finishing) || 0), 0);
       const hppBaris = (r.hppEfektif ?? 0) * jadiBaris;
       const jualBaris = (r.hargaJualEfektif ?? 0) * jadiBaris;
       if (r.hppEfektif === undefined || r.hargaJualEfektif === undefined) hargaLengkap = false;
       hppTotal += hppBaris;
       jualTotal += jualBaris;
+      hppDipesan += dipesanBaris * (r.hppEfektif ?? 0);
+      jualDipesan += dipesanBaris * (r.hargaJualEfektif ?? 0);
+      hppCutting += cuttingBaris * (r.hppEfektif ?? 0);
+      jualCutting += cuttingBaris * (r.hargaJualEfektif ?? 0);
+      hppFinishing += finishingBaris * (r.hppEfektif ?? 0);
+      jualFinishing += finishingBaris * (r.hargaJualEfektif ?? 0);
       dipesan += dipesanBaris;
-      cutting += (r.ukuran ?? []).reduce((s, u) => s + (Number(u.cutting) || 0), 0);
-      finishing += (r.ukuran ?? []).reduce((s, u) => s + (Number(u.finishing) || 0), 0);
+      cutting += cuttingBaris;
+      finishing += finishingBaris;
       jadi += jadiBaris;
       const k = r.series;
       const g =
@@ -838,7 +973,7 @@ function LaporanPo({ data }: { data?: RowPo[] }) {
         return s + Math.max(0, sisa) * (r.hppEfektif ?? 0);
       }, 0);
     const list = [...perSeries.values()].sort((a, b) => b.jadi - a.jadi);
-    return { dipesan, cutting, finishing, jadi, poTerkirim, hppTotal, jualTotal, marginRp, marginPct, progres, nilaiBerjalan, list, hargaLengkap, total: rows.length };
+    return { dipesan, cutting, finishing, jadi, poTerkirim, hppTotal, jualTotal, marginRp, marginPct, progres, nilaiBerjalan, list, hargaLengkap, total: rows.length, hppDipesan, jualDipesan, hppCutting, jualCutting, hppFinishing, jualFinishing };
   }, [data]);
 
   if ((data ?? []).length === 0) {
@@ -885,27 +1020,32 @@ function LaporanPo({ data }: { data?: RowPo[] }) {
       <Card className="rounded-2xl card-soft">
         <CardContent className="p-4">
           <p className="text-sm font-semibold">Posisi tahap produksi</p>
-          <div className="mt-2 space-y-2">
-            {[
-              { label: "Cutting", n: rep.cutting },
-              { label: "Finishing", n: rep.finishing },
-              { label: "Sudah jadi", n: rep.jadi },
-            ].map((t) => {
-              const pct = rep.dipesan > 0 ? Math.min(100, (t.n / rep.dipesan) * 100) : 0;
-              return (
-                <div key={t.label}>
-                  <div className="flex justify-between text-xs">
-                    <span className="font-medium">{t.label}</span>
-                    <span className="tabular-nums text-muted-foreground">
-                      {t.n} / {rep.dipesan} pcs
-                    </span>
+          <div className="mt-2 space-y-2">            {
+              [
+                { label: "List PO (dipesan)", n: rep.dipesan, hpp: rep.hppDipesan, jual: rep.jualDipesan },
+                { label: "Cutting", n: rep.cutting, hpp: rep.hppCutting, jual: rep.jualCutting },
+                { label: "Finishing", n: rep.finishing, hpp: rep.hppFinishing, jual: rep.jualFinishing },
+                { label: "Sudah jadi", n: rep.jadi, hpp: rep.hppTotal, jual: rep.jualTotal },
+              ].map((t) => {
+                const pct = rep.dipesan > 0 ? Math.min(100, (t.n / rep.dipesan) * 100) : 0;
+                return (
+                  <div key={t.label}>
+                    <div className="flex justify-between text-xs">
+                      <span className="font-medium">{t.label}</span>
+                      <span className="tabular-nums text-muted-foreground">
+                        {t.n} / {rep.dipesan} pcs
+                      </span>
+                    </div>
+                    <div className="mt-1 h-2 overflow-hidden rounded-full bg-muted">
+                      <div className="h-full rounded-full bg-primary/70" style={{ width: `${pct}%` }} />
+                    </div>
+                    <p className="mt-0.5 text-[10px] tabular-nums text-muted-foreground">
+                      Total HPP {rupiah(t.hpp)} · Total harga jual {rupiah(t.jual)}
+                    </p>
                   </div>
-                  <div className="mt-1 h-2 overflow-hidden rounded-full bg-muted">
-                    <div className="h-full rounded-full bg-primary/70" style={{ width: `${pct}%` }} />
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })
+            }
           </div>
         </CardContent>
       </Card>

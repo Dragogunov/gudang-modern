@@ -452,6 +452,25 @@ function BarisPo({
     toast.info(`${after.ukuran}: ${info.jumlah} pcs ${info.dari} → ${info.ke}.`);
   }
 
+  /** Tombol +1 satu ukuran: pindahkan tepat 1 pcs ke tahap berikutnya. */
+  async function majuSatuPcs(i: number, u: BarisUkuran) {
+    const a = [u.qtyPO, u.cutting, u.finishing, u.jadi].map((n) => Number(n) || 0);
+    let pesan = "";
+    for (let s = 0; s < 3; s++) {
+      const sisa = a[s] - a[s + 1];
+      if (sisa > 0) {
+        a[s + 1] += 1;
+        pesan = `${u.ukuran}: 1 pcs ${NAMA_TAHAP[s]} → ${NAMA_TAHAP[s + 1]}.`;
+        break;
+      }
+    }
+    if (!pesan) return;
+    const after = { ukuran: u.ukuran, qtyPO: a[0], cutting: a[1], finishing: a[2], jadi: a[3] };
+    const next = ukuranLive.map((v, j) => (j === i ? after : v));
+    await simpanUkuran(next);
+    toast.info(pesan);
+  }
+
   /** Tombol "Pindah tahap" kartu: majukan semua ukuran sekaligus. */
   async function majuSemua() {
     let berubah = 0;
@@ -600,24 +619,37 @@ function BarisPo({
                       (() => {
                         const info = sisaTahap(u);
                         return (
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="size-7 text-muted-foreground"
-                            disabled={!info}
-                            aria-label="Pindahkan ke tahap berikutnya"
-                            title={
-                              info
-                                ? `${info.jumlah} pcs ${info.dari} → ${info.ke}`
-                                : "Semua qty sudah di tahap Jadi"
-                            }
-                            onClick={() => {
-                              const m = majuTahap(u);
-                              if (m && info) void majuSatu(i, m, info);
-                            }}
-                          >
-                            <ChevronRight className="size-4" />
-                          </Button>
+                          <div className="flex items-center justify-end gap-0.5">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 w-8 px-0 text-[11px] font-semibold text-muted-foreground"
+                              disabled={!info}
+                              aria-label="Pindahkan 1 pcs ke tahap berikutnya"
+                              title={info ? "+1 pcs: " + info.dari + " → " + info.ke : "Semua qty sudah di tahap Jadi"}
+                              onClick={() => void majuSatuPcs(i, u)}
+                            >
+                              +1
+                            </Button>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="size-7 text-muted-foreground"
+                              disabled={!info}
+                              aria-label="Pindahkan semua sisa ke tahap berikutnya"
+                              title={
+                                info
+                                  ? `${info.jumlah} pcs ${info.dari} → ${info.ke}`
+                                  : "Semua qty sudah di tahap Jadi"
+                              }
+                              onClick={() => {
+                                const m = majuTahap(u);
+                                if (m && info) void majuSatu(i, m, info);
+                              }}
+                            >
+                              <ChevronRight className="size-4" />
+                            </Button>
+                          </div>
                         );
                       })()}
                   </td>

@@ -1,8 +1,9 @@
 /**
  * ERP (Fase 2) — pusat koneksi data eksternal R&D.
  * - Status & riwayat sinkron terakhir (rnd_erpSyncLog).
- * - Tombol "Sinkron sekarang" (atasan) menjalankan action mengambil baris
- *   penjualan dari Web app Apps Script (env ERP_URL + ERP_TOKEN di tab Keys).
+ * - Tombol "Sinkron sekarang" (atasan) menarik baris penjualan dari:
+ *   jalur A — link spreadsheet Google (CSV publik), atau jalur B —
+ *   Web app Apps Script bertoken (env ERP_URL + ERP_TOKEN di tab Keys).
  * - Rekonsiliasi qty ERP vs qty keluar gudang (penjualan normal) per series.
  */
 import { api } from "@/convex/_generated/api";

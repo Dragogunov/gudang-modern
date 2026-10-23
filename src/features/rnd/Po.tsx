@@ -344,9 +344,9 @@ function Rekap({
           sub="pcs"
         />
         <RekapCard
-          label="HPP → Harga jual"
+          label="HPP → Harga jual (jadi)"
           nilai={rupiah(stat.hpp)}
-          sub={"jualan " + rupiah(stat.jual)}
+          sub={"Harga jual " + rupiah(stat.jual)}
         />
       </div>
     </div>

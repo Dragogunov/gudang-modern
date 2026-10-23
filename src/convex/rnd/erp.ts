@@ -37,7 +37,7 @@ function idSpreadsheet(u: string): string | null {
 
 /**
  * Parse CSV sederhana: tanda kutip, koma, dan baris baru di dalam kutip.
- * Output baris[0] dianggap label (dilewati penegekoloo mapping).
+ * Output baris[0] dianggap label — baris berikutnya saja yang dipetakan.
  */
 function parseCsv(teks: string): string[][] {
   const out: string[][] = [];

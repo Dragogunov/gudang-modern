@@ -29,7 +29,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { parseResiInfo, isProbablyWaybill } from "@/lib/resi";
+import { parseResiInfo, isProbablyResiToken } from "@/lib/resi";
 import { formatRupiah, formatRupiahShort, localDateKey, productLabel } from "@/lib/warehouse";
 
 const REGION_ID = "warehouse-scanner-region";
@@ -359,7 +359,7 @@ export default function Scan() {
     if (foundProduct === null) {
       // Token menyerupai no. resi → simpan sebagai resi pesanan aktif,
       // jangan keluarkan galat "kode tidak ditemukan".
-      if (isProbablyWaybill(head.code)) {
+      if (isProbablyResiToken(head.code)) {
         const info = parseResiInfo(head.code);
         if (!resiRef) setResiRef(head.code);
         if (info?.orderAt && !resiOrder) setResiOrder(localDateKey(info.orderAt));

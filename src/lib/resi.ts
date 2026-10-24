@@ -10,6 +10,8 @@
  *   Tracking no= YT25091234X           → no. resi
  *   Waybill    - 901234567890          → no. resi
  * Tanpa label: token panjang berisi rung angka ≥ 6 dianggap waybill.
+ * Kode order pendek gaya Plugo ("C1XCKZQT", "#TMZ0EK001") juga diterima —
+ * lihat isShortOrderId.
  */
 
 /* --------------------------- Label: Nilai --------------------------- */
@@ -78,6 +80,30 @@ export function isProbablyWaybill(tokenRaw: string): boolean {
   if (t.length < 8 || t.length > 60) return false;
   if (!/^[A-Z0-9._:\-/]+$/i.test(t)) return false;
   return /\d{6,}/.test(t);
+}
+
+/**
+ * Kode order pendek gaya Plugo: 8–12 karakter alnum tanpa pemisah, mulai
+ * dengan huruf, campuran huruf (≥4) dan angka (1–6). Contoh di label:  * "C1XCKZQT" (barcode isi order code) dan "#TMZ0EK001" (pickup code).
+ * Token seperti ini gagal isProbablyWaybill (tidak punya 6 angka beruntun)
+ * sehingga resi Plugo tertolak di alur scan — fungsi ini menutup celah itu.
+ * Aman: alur scan selalu mencocokkan kode produk DULU; token hanya
+ * dianggap resi bila tidak ketemu di katalog.
+ */
+export function isShortOrderId(tokenRaw: string): boolean {
+  const t = tokenRaw.replace(/^#/, "").replace(/\s+/g, "").toUpperCase();
+  if (!/^[A-Z][A-Z0-9]{7,11}$/.test(t)) return false;
+  const huruf = (t.match(/[A-Z]/g) ?? []).length;
+  const angka = (t.match(/\d/g) ?? []).length;
+  return huruf >= 4 && angka >= 1 && angka <= 6;
+}
+
+/**
+ * Pintu masuk resi untuk alur scan: waybill lama ATAU kode order pendek
+ * (Plugo dll). Dipakai Scan.tsx bila kode tidak ketemu di katalog.
+ */
+export function isProbablyResiToken(tokenRaw: string): boolean {
+  return isProbablyWaybill(tokenRaw) || isShortOrderId(tokenRaw);
 }
 
 /* ------------------- Kunci platform / ekspedisi ------------------- */
@@ -150,9 +176,27 @@ export function parseResiInfo(decoded: string): ResiInfo | null {
       .sort((a, b) => b.length - a.length);
     if (sorted[0]) reference = sorted[0];
   }
+  // Label tanpa waybill panjang: kode order pendek gaya Plugo — buang "#"
+  // dari pickup code dan tandai platformnya bila teks menyebut plugo.
+  let isPlugo = false;
+  if (!reference) {
+    const tokens = decoded.split(/[\s,;|]+/).filter(Boolean);
+    const kandidat = tokens
+      .filter((t) => isShortOrderId(t))
+      .map((t) => t.replace(/^#/, "").trim());
+    if (kandidat[0]) {
+      reference = kandidat[0];
+      if (/plugo/i.test(decoded)) isPlugo = true;
+    } else if (isShortOrderId(decoded)) {
+      // Payload barcode murni satu token (mis. "C1XCKZQT").
+      reference = decoded.replace(/^#/, "").trim();
+      if (/plugo/i.test(decoded)) isPlugo = true;
+    }
+  }
 
   if (!reference) return null;
   const hints = detectResiHints(decoded);
+  if (isPlugo && !hints.platform) hints.platform = "Website Plugo";
   return {
     reference,
     ...(orderAt !== undefined ? { orderAt } : {}),

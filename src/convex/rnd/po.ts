@@ -4,8 +4,13 @@
  *
  * Aturan:
  * - Baris boleh linked ke rnd_proyek atau berdiri sendiri (PO umum).
- * - Ukuran fleksibel per baris (S/M/L/XL/Khiban/Free, …); warna per baris
- *   juga boleh lebih dari satu (dipisah koma, disimpan bergabung ", ").
+ * - Ukuran fleksibel per baris (S/M/L/XL/Khiban/Free, …).
+ * - MULTI-WARNA (meniru sheet "LIST PO"): satu baris PO (tanggal + series)
+ *   bisa memuat beberapa warna, dan TIAP WARNA punya matriks ukuran × tahap
+ *   sendiri (angka berbeda per warna).
+ *   - Baris baru disimpan di `warnaItems: [{ warna, ukuran: [...] }]`.
+ *   - Baris lama (single warna) tetap terbaca: `ukuran` flat dijadikan
+ *     satu item warna oleh helper warnaItemsOf() — tanpa data migration.
  * - Tahap jumlah: qtyPO (dipesan) → cutting → finishing → jadi;
  *   terkirim ditandai tanggalKirim di baris.
  * - Edit langsung (koreksi tinggal ganti angka); penyimpanan dicatat di
@@ -15,6 +20,22 @@ import { v } from "convex/values";
 import { query, mutation } from "../_generated/server";
 import type { Doc } from "../_generated/dataModel";
 import { requireRndLihat, requireRndEdit, catatLog, namaUser, type Ctx } from "./auth";
+
+const objUkuran = v.object({
+  ukuran: v.string(),
+  qtyPO: v.number(),
+  cutting: v.number(),
+  finishing: v.number(),
+  jadi: v.number(),
+});
+
+/** View seragam: warnaItems baris, atau fallback dari kolom lama (1 warna). */
+function warnaItemsOf(
+  r: Doc<"rnd_po">,
+): Array<{ warna: string; ukuran: Array<{ ukuran: string; qtyPO: number; cutting: number; finishing: number; jadi: number }> }> {
+  if (r.warnaItems && r.warnaItems.length > 0) return r.warnaItems;
+  return [{ warna: r.warna, ukuran: (r.ukuran ?? []) as any }];
+}
 
 /**
  * Daftar PO pada rentang tanggal (ms, opsional — kosong = semua) beserta
@@ -56,6 +77,8 @@ export const listPo = query({
         // Saran harga dari proyek bila baris tidak mengisi manual.
         hppEfektif: r.hppPerPcs ?? proyek?.targetHPP,
         hargaJualEfektif: r.hargaJualPerPcs ?? proyek?.targetHargaJual,
+        // View multi-warna seragam (baris lama → 1 item warna).
+        warnaItems: warnaItemsOf(r),
       });
     }
     return hasil;
@@ -65,10 +88,8 @@ export const listPo = query({
 const nonNeg = (n: number) => Number.isFinite(n) && n >= 0;
 
 /**
- * Warna mendukung lebih dari satu: dipisah koma / titik koma / baris baru.
- * Hasilnya tetap SATU string bergabung ", " supaya format tampilan baris,
- * rekap, dan catatan log tidak berubah — hanya isinya yang bisa multi-warna.
- * Warna sama (huruf kecil vs besar) tidak digandakan.
+ * Warna mendukung lebih dari satu (paths legacy): dipisah koma / titik koma /
+ * baris baru. Hasilnya tetap SATU string bergabung ", ".
  */
 function normalisasiWarna(raw: string): string {
   const unik = new Set<string>();
@@ -91,20 +112,22 @@ export const simpanPo = mutation({
     proyekId: v.optional(v.id("rnd_proyek")),
     tanggalPO: v.number(),
     series: v.string(),
-    // Bisa berisi beberapa warna dipisah koma/titik koma/baris baru;
-    // disimpan sebagai satu string bergabung ", ".
+    // Label warna bebas (dipakai rekap/log). Untuk PO multi-warna,
+    // nama per warna diambil dari warnaItems; teks ini diabaikan.
     warna: v.string(),
     konveksi: v.optional(v.string()),
     jenis: v.optional(v.union(v.literal("abaya"), v.literal("khimar"), v.literal("lainnya"))),
-    ukuran: v.array(
-      v.object({
-        ukuran: v.string(),
-        qtyPO: v.number(),
-        cutting: v.number(),
-        finishing: v.number(),
-        jadi: v.number(),
-      }),
+    // Mode 1 — multi-warna (paket uji utama): tiap warna punya matriks sendiri.
+    warnaItems: v.optional(
+      v.array(
+        v.object({
+          warna: v.string(),
+          ukuran: v.array(objUkuran),
+        }),
+      ),
     ),
+    // Mode 2 — single warna legacy (dipakai jalur lama).
+    ukuran: v.optional(v.array(objUkuran)),
     tanggalKirim: v.optional(v.number()),
     hppPerPcs: v.optional(v.number()),
     hargaJualPerPcs: v.optional(v.number()),
@@ -113,41 +136,96 @@ export const simpanPo = mutation({
   handler: async (ctx: Ctx, a) => {
     const user = await requireRndEdit(ctx);
     const series = a.series.trim();
-    const warna = normalisasiWarna(a.warna);
     if (!series) throw new Error("Series wajib diisi.");
-    if (!warna) throw new Error("Warna wajib diisi.");
-    if (a.ukuran.length === 0) throw new Error("Isi minimal satu ukuran.");
-    const bersih = a.ukuran.map((u) => ({
-      ukuran: u.ukuran.trim() || "Free",
-      qtyPO: u.qtyPO,
-      cutting: u.cutting,
-      finishing: u.finishing,
-      jadi: u.jadi,
-    }));
-    for (const u of bersih) {
-      if (![u.qtyPO, u.cutting, u.finishing, u.jadi].every(nonNeg))
-        throw new Error(`Jumlah tahap "${u.ukuran}" tidak boleh negatif.`);
+
+    let warna: string;
+    let vals: Record<string, unknown>;
+    if (a.warnaItems !== undefined) {
+      // ---------- Mode multi-warna ----------
+      const items = a.warnaItems.map((w, i) => {
+        const nama = w.warna.trim();
+        if (!nama) throw new Error(`Nama warna #${i + 1} wajib diisi.`);
+        const ukuran = w.ukuran.map((u) => ({
+          ukuran: u.ukuran.trim() || "Free",
+          qtyPO: u.qtyPO,
+          cutting: u.cutting,
+          finishing: u.finishing,
+          jadi: u.jadi,
+        }));
+        if (ukuran.length === 0)
+          throw new Error(`Warna "${nama}" perlu minimal satu ukuran.`);
+        for (const u of ukuran) {
+          if (![u.qtyPO, u.cutting, u.finishing, u.jadi].every(nonNeg))
+            throw new Error(`Jumlah tahap "${u.ukuran}" (${nama}) tidak boleh negatif.`);
+        }
+        return { warna: nama, ukuran };
+      });
+      if (items.length === 0) throw new Error("Isi minimal satu warna.");
+      // Nama warna unik (huruf besar/kecil dianggap sama).
+      const seen = new Set<string>();
+      for (const it of items) {
+        const k = it.warna.toLowerCase();
+        if (seen.has(k)) throw new Error(`Warna "${it.warna}" muncul dua kali.`);
+        seen.add(k);
+      }
+      warna = items.map((w) => w.warna).join(", ");
+      vals = {
+        proyekId: a.proyekId,
+        tanggalPO: a.tanggalPO,
+        series,
+        warna,
+        konveksi: a.konveksi?.trim() || undefined,
+        jenis: a.jenis,
+        warnaItems: items,
+        // Matriks flat legacy tidak berlaku untuk baris multi-warna — hapus.
+        ukuran: undefined,
+        tanggalKirim:
+          a.tanggalKirim !== undefined && a.tanggalKirim < a.tanggalPO
+            ? a.tanggalPO
+            : a.tanggalKirim,
+        hppPerPcs: a.hppPerPcs,
+        hargaJualPerPcs: a.hargaJualPerPcs,
+        catatan: a.catatan?.trim() || undefined,
+        createdBy: user._id as any,
+      };
+    } else {
+      // ---------- Mode single warna legacy ----------
+      warna = normalisasiWarna(a.warna);
+      if (!warna) throw new Error("Warna wajib diisi.");
+      const ukuran = a.ukuran ?? [];
+      if (ukuran.length === 0) throw new Error("Isi minimal satu ukuran.");
+      const bersih = ukuran.map((u) => ({
+        ukuran: u.ukuran.trim() || "Free",
+        qtyPO: u.qtyPO,
+        cutting: u.cutting,
+        finishing: u.finishing,
+        jadi: u.jadi,
+      }));
+      for (const u of bersih) {
+        if (![u.qtyPO, u.cutting, u.finishing, u.jadi].every(nonNeg))
+          throw new Error(`Jumlah tahap "${u.ukuran}" tidak boleh negatif.`);
+      }
+      vals = {
+        proyekId: a.proyekId,
+        tanggalPO: a.tanggalPO,
+        series,
+        warna,
+        konveksi: a.konveksi?.trim() || undefined,
+        jenis: a.jenis,
+        ukuran: bersih,
+        tanggalKirim:
+          a.tanggalKirim !== undefined && a.tanggalKirim < a.tanggalPO
+            ? a.tanggalPO
+            : a.tanggalKirim,
+        hppPerPcs: a.hppPerPcs,
+        hargaJualPerPcs: a.hargaJualPerPcs,
+        catatan: a.catatan?.trim() || undefined,
+        createdBy: user._id as any,
+      };
     }
-    const tanggalKirim =
-      a.tanggalKirim !== undefined && a.tanggalKirim < a.tanggalPO
-        ? a.tanggalPO
-        : a.tanggalKirim;
-    const vals = {
-      proyekId: a.proyekId,
-      tanggalPO: a.tanggalPO,
-      series,
-      warna,
-      konveksi: a.konveksi?.trim() || undefined,
-      jenis: a.jenis,
-      ukuran: bersih,
-      tanggalKirim,
-      hppPerPcs: a.hppPerPcs,
-      hargaJualPerPcs: a.hargaJualPerPcs,
-      catatan: a.catatan?.trim() || undefined,
-      createdBy: user._id as any,
-    };
+
     if (a.id) {
-      await ctx.db.patch(a.id, vals);
+      await ctx.db.patch(a.id, vals as any);
       await catatLog(ctx, user, "ubah_po", "rnd_po", String(a.id), `${series} ${warna}`);
       return { id: a.id };
     }

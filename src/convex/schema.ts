@@ -454,14 +454,38 @@ const schema = defineSchema(
         v.union(v.literal("abaya"), v.literal("khimar"), v.literal("lainnya")),
       ),
       // Matriks ukuran × tahap (kolom list PO/jadi dst fleksibel per baris).
-      ukuran: v.array(
-        v.object({
-          ukuran: v.string(), // "S", "M", "L", "XL", "Khiban", "Free", …
-          qtyPO: v.number(), // jumlah pcs dipesan (kolom LIST PO)
-          cutting: v.number(),
-          finishing: v.number(),
-          jadi: v.number(), // sudah jadi (siap kirim/diterima gudang)
-        }),
+      ukuran: v.optional(
+        v.array(
+          v.object({
+            ukuran: v.string(), // "S", "M", "L", "XL", "Khiban", "Free", …
+            qtyPO: v.number(), // jumlah pcs dipesan (kolom LIST PO)
+            cutting: v.number(),
+            finishing: v.number(),
+            jadi: v.number(), // sudah jadi (siap kirim/diterima gudang)
+          }),
+        ),
+      ),
+      /* PO multi-warna (meniru sheet "LIST PO"): satu baris PO (tanggal +
+         series) bisa memuat beberapa warna, dan TIAP WARNA punya matriks
+         ukuran × tahap sendiri dengan angka yang berbeda.
+         - Baris baru: warnaItems terisi, kolom `ukuran` flat tidak dipakai.
+         - Baris lama (single warna): fallback dibaca dari warna + ukuran
+           lama oleh listPo, jadi tanpa migration data. */
+      warnaItems: v.optional(
+        v.array(
+          v.object({
+            warna: v.string(),
+            ukuran: v.array(
+              v.object({
+                ukuran: v.string(),
+                qtyPO: v.number(),
+                cutting: v.number(),
+                finishing: v.number(),
+                jadi: v.number(),
+              }),
+            ),
+          }),
+        ),
       ),
       tanggalKirim: v.optional(v.number()), // terkirim dari konveksi (ms)
       // Harga opsional per pcs: otomatis disarankan dari costing proyek

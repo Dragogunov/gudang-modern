@@ -1996,10 +1996,11 @@ export const upsertProduct = mutation({
     color: v.string(),
     size: v.string(),
     unit: v.string(),
+    category: v.optional(v.string()),
     defaultCost: v.optional(v.number()),
     sellingPrice: v.optional(v.number()),
   },
-  handler: async (ctx, { id, code, name, color, size, unit, defaultCost, sellingPrice }) => {
+  handler: async (ctx, { id, code, name, color, size, unit, category, defaultCost, sellingPrice }) => {
     const userId = await requireActiveUser(ctx);
 
     const trimmedCode = code.trim();
@@ -2023,6 +2024,7 @@ export const upsertProduct = mutation({
         color: color.trim() || "-",
         size: size.trim() || "-",
         unit: unit.trim() || "pcs",
+        category: category?.trim() || undefined,
         defaultCost: defaultCost ?? undefined,
         sellingPrice: sellingPrice ?? undefined,
       });
@@ -2039,6 +2041,7 @@ export const upsertProduct = mutation({
       color: color.trim() || "-",
       size: size.trim() || "-",
       unit: unit.trim() || "pcs",
+      category: category?.trim() || undefined,
       defaultCost: defaultCost ?? undefined,
       sellingPrice: sellingPrice ?? undefined,
     });

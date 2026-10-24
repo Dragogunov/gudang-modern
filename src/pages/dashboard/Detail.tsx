@@ -502,6 +502,7 @@ function ProductEditDialog({
     color: string;
     size: string;
     unit: string;
+    category?: string;
     defaultCost?: number;
     sellingPrice?: number;
     imageUrl?: string;
@@ -513,6 +514,7 @@ function ProductEditDialog({
   const [color, setColor] = useState(product.color);
   const [size, setSize] = useState(product.size);
   const [unit, setUnit] = useState(product.unit);
+  const [category, setCategory] = useState(product.category ?? "");
   const [defaultCost, setDefaultCost] = useState(
     product.defaultCost ? String(product.defaultCost) : "",
   );
@@ -539,6 +541,7 @@ function ProductEditDialog({
         color,
         size,
         unit,
+        category: category.trim() || undefined,
         defaultCost: defaultCost ? Number(defaultCost) : undefined,
         sellingPrice: sellingPrice ? Number(sellingPrice) : undefined,
       });
@@ -600,6 +603,15 @@ function ProductEditDialog({
                 required
               />
             </div>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="e-category">Kategori (mis. Dress / Khimar)</Label>
+            <Input
+              id="e-category"
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              placeholder="Dipakai untuk pengelompokan Stock List & laporan WA"
+            />
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div className="grid gap-1.5">

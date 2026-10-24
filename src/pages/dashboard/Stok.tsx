@@ -525,6 +525,7 @@ function AddProductDialog({
   const [color, setColor] = useState("");
   const [size, setSize] = useState("");
   const [unit, setUnit] = useState("pcs");
+  const [category, setCategory] = useState("");
   const [defaultCost, setDefaultCost] = useState("");
   const [sellingPrice, setSellingPrice] = useState("");
   const [pendingStorageId, setPendingStorageId] = useState<
@@ -552,6 +553,7 @@ function AddProductDialog({
         color,
         size,
         unit,
+        category: category.trim() || undefined,
         defaultCost: defaultCost ? Number(defaultCost) : undefined,
         sellingPrice: sellingPrice ? Number(sellingPrice) : undefined,
       });
@@ -623,6 +625,15 @@ function AddProductDialog({
                 required
               />
             </div>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="p-category">Kategori (mis. Dress / Khimar)</Label>
+            <Input
+              id="p-category"
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              placeholder="Dipakai untuk pengelompokan Stock List & laporan WA"
+            />
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div className="grid gap-1.5">

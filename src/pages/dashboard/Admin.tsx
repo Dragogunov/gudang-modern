@@ -1514,6 +1514,7 @@ function ProductFormDialog({
   const [color, setColor] = useState("");
   const [size, setSize] = useState("");
   const [unit, setUnit] = useState("pcs");
+  const [category, setCategory] = useState("");
   const [defaultCost, setDefaultCost] = useState("");
   const [sellingPrice, setSellingPrice] = useState("");
   const [pendingStorageId, setPendingStorageId] =
@@ -1533,6 +1534,7 @@ function ProductFormDialog({
         color,
         size,
         unit,
+        category: category.trim() || undefined,
         defaultCost: defaultCost ? Number(defaultCost) : undefined,
         sellingPrice: sellingPrice ? Number(sellingPrice) : undefined,
       });
@@ -1590,6 +1592,15 @@ function ProductFormDialog({
                 required
               />
             </div>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="a-category">Kategori (mis. Dress / Khimar)</Label>
+            <Input
+              id="a-category"
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              placeholder="Dipakai untuk pengelompokan Stock List & laporan WA"
+            />
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div className="grid gap-1.5">

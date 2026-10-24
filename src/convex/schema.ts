@@ -80,6 +80,10 @@ const schema = defineSchema(
       color: v.string(), // warna
       size: v.string(), // size
       unit: v.string(), // satuan (pcs, lusin, dsb)
+      // Kategori produk (mis. "Dress", "Khimar") — pengelompokan Stock List
+      // & laporan chat WhatsApp. Optional: produk lama tanpa kategori tetap
+      // tampil di grup "Tanpa Kategori" sampai diisi.
+      category: v.optional(v.string()),
       defaultCost: v.optional(v.number()), // HPP default per unit untuk pengisian cepat
       sellingPrice: v.optional(v.number()), // harga jual per unit (opsional)
       defectSellingPrice: v.optional(v.number()), // harga jual khusus barang defect (dipisah)

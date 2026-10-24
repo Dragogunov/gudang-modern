@@ -36,6 +36,7 @@ type Variant = {
   size: string;
   stock: number;
   unit: string;
+  category?: string;
 };
 
 type ColorColumn = {
@@ -46,6 +47,7 @@ type ColorColumn = {
 
 type SeriesBlock = {
   name: string;
+  category: string; // label kategori ("" = tanpa kategori)
   columns: ColorColumn[];
   sizes: string[]; // label baris ("All Size" / "S","M",…)
   total: number;
@@ -74,7 +76,8 @@ export default function StockList() {
         p.name.toLowerCase().includes(q) ||
         p.code.toLowerCase().includes(q) ||
         p.color.toLowerCase().includes(q) ||
-        p.size.toLowerCase().includes(q),
+        p.size.toLowerCase().includes(q) ||
+        (p.category ?? "").toLowerCase().includes(q),
     );
   }, [products, search]);
 
@@ -89,6 +92,7 @@ export default function StockList() {
         size: normSize(p.size),
         stock: p.stock,
         unit: p.unit,
+        category: p.category?.trim() || undefined,
       });
       map.set(p.name, series);
     }
@@ -142,6 +146,7 @@ export default function StockList() {
 
       out.push({
         name,
+        category: Array.from(cols.values())[0]?.category?.trim() || "",
         columns,
         sizes,
         total: columns.reduce((s, c) => s + (c.total || 0), 0),
@@ -155,6 +160,30 @@ export default function StockList() {
   }, [filtered]);
 
   const totalUnits = blocks.reduce((s, b) => s + b.total, 0);
+
+  // Kelompokkan series sesuai kategori produk (alfabetis; "Tanpa Kategori"
+  // paling akhir). Kunci huruf kecil supaya "Dress" dan "dress" satu grup.
+  const categoryGroups = useMemo(() => {
+    const map = new Map<string, { label: string; blocks: SeriesBlock[] }>();
+    for (const b of blocks) {
+      const key =
+        b.category.trim().toLowerCase() || "tanpa-kategori";
+      const g = map.get(key) ?? {
+        label: b.category.trim() || "Tanpa Kategori",
+        blocks: [],
+      };
+      g.blocks.push(b);
+      map.set(key, g);
+    }
+    return Array.from(map.entries())
+      .map(([key, g]) => ({ key, ...g }))
+      .sort(
+        (a, b) =>
+          (a.key === "tanpa-kategori" ? 1 : 0) -
+            (b.key === "tanpa-kategori" ? 1 : 0) ||
+          a.label.localeCompare(b.label),
+      );
+  }, [blocks]);
 
   return (
     <div className="flex flex-col gap-5">
@@ -212,8 +241,20 @@ export default function StockList() {
           </p>
         </div>
       ) : (
-        <div className="flex flex-wrap items-start gap-6">
-          {blocks.map((block) => (
+        <div className="flex flex-col gap-6">
+          {categoryGroups.map((group) => (
+            <section key={group.key} className="flex flex-col gap-4">
+              <div className="flex items-center gap-3">
+                <h2 className="text-sm font-bold uppercase tracking-widest text-foreground">
+                  {group.label}
+                </h2>
+                <span className="text-xs text-muted-foreground">
+                  {group.blocks.length} series ·{" "}
+                  {group.blocks.reduce((s, b) => s + b.total, 0)} unit
+                </span>
+              </div>
+              <div className="flex flex-wrap items-start gap-6">
+                {group.blocks.map((block) => (
             <div
               key={block.name}
               className="flex flex-col items-start gap-1"
@@ -335,6 +376,9 @@ export default function StockList() {
                 </p>
               )}
             </div>
+                ))}
+              </div>
+            </section>
           ))}
         </div>
       )}

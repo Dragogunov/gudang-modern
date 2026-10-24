@@ -214,18 +214,26 @@ export function productLabel(p: {
  * Format (contoh):
  *   Update stok Produk terbaru 14 September 2026
  *
+ *   *DRESS*
  *   1. Zayna Dress
  *   • Black S : 29
  *   • Black M : 70
  *   ——
  *   • White S : 5
  *   ——
- *   2. Zayna Khimar
+ *   2. Sunflower Dress
+ *   • Navy All Size : 12
+ *
+ *   *KHIMAR*
+ *   3. Zayna Khimar
  *   • Black All Size  : 55
  *
  * Varian (satu baris produk = nama+warna+size) dikelompokkan per nama
- * produk; tiap blok warna dipisah "——". Produk dengan semua varian
- * habis tetap dicantumkan agar pemilik tahu mana yang perlu restock.
+ * produk, lalu blok nama produk dikelompokkan per kategori (bold):
+ * Dress, Khimar, dll. Tiap blok warna dipisah "——". Produk tanpa
+ * kategori masuk grup "TANPA KATEGORI" di urutan paling akhir.
+ * Produk dengan semua varian habis tetap dicantumkan agar pemilik tahu
+ * mana yang perlu restock.
  */
 export function buildWhatsAppStockReport(
   products: Array<{
@@ -233,6 +241,7 @@ export function buildWhatsAppStockReport(
     color: string;
     size: string;
     stock: number;
+    category?: string;
   }>,
   dateMs: number = Date.now(),
 ): string {
@@ -249,10 +258,13 @@ export function buildWhatsAppStockReport(
     string,
     Array<{ color: string; size: string; stock: number }>
   >();
+  const catByName = new Map<string, string>();
   for (const p of products) {
     const arr = groups.get(p.name) ?? [];
     arr.push({ color: p.color, size: p.size, stock: p.stock });
     groups.set(p.name, arr);
+    // Satu nama produk = satu kategori (ambil kemunculan pertama).
+    if (!catByName.has(p.name)) catByName.set(p.name, p.category?.trim() ?? "");
   }
   for (const arr of groups.values()) {
     arr.sort(
@@ -272,19 +284,45 @@ export function buildWhatsAppStockReport(
 
   const lines: string[] = [`Update stok Produk terbaru ${dateLabel}`, ""];
   let no = 0;
-  for (const [name, variants] of groups) {
-    no += 1;
-    lines.push(`${no}. ${name}`);
-    let lastColor: string | null = null;
-    for (const v of variants) {
-      if (lastColor !== null && v.color !== lastColor) lines.push("——");
-      const colorPart = v.color && v.color !== "-" ? v.color : "";
-      const sizePart = v.size && v.size !== "-" ? v.size : "";
-      const label = [colorPart, sizePart].filter(Boolean).join(" ") || "All Size";
-      lines.push(`• ${label} : ${v.stock}`);
-      lastColor = v.color;
+  // Kategori unik (huruf kecil sbg kunci) — alfabetis, "Tanpa Kategori"
+  // paling akhir supaya grup utama tampil bersih di atas.
+  const catOrder = Array.from(
+    new Set(
+      Array.from(groups.keys()).map(
+        (n) => (catByName.get(n) ?? "").trim().toLowerCase(),
+      ),
+    ),
+  ).sort((a, b) => {
+    if (a === b) return 0;
+    if (!a) return 1;
+    if (!b) return -1;
+    return a.localeCompare(b);
+  });
+  for (const catKey of catOrder) {
+    const catLabel =
+      (Array.from(groups.keys())
+        .filter(
+          (n) =>
+            (catByName.get(n) ?? "").trim().toLowerCase() === catKey,
+        )
+        .map((n) => (catByName.get(n) ?? "").trim())
+        .find(Boolean) || "TANPA KATEGORI").toUpperCase();
+    lines.push(`*${catLabel}*`, "");
+    for (const [name, variants] of groups) {
+      if ((catByName.get(name) ?? "").trim().toLowerCase() !== catKey) continue;
+      no += 1;
+      lines.push(`${no}. ${name}`);
+      let lastColor: string | null = null;
+      for (const v of variants) {
+        if (lastColor !== null && v.color !== lastColor) lines.push("——");
+        const colorPart = v.color && v.color !== "-" ? v.color : "";
+        const sizePart = v.size && v.size !== "-" ? v.size : "";
+        const label = [colorPart, sizePart].filter(Boolean).join(" ") || "All Size";
+        lines.push(`• ${label} : ${v.stock}`);
+        lastColor = v.color;
+      }
+      lines.push("");
     }
-    lines.push("");
   }
 
   // Buang baris kosong di akhir, tambah footer stok menipis/habis.

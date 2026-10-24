@@ -99,6 +99,13 @@ const schema = defineSchema(
       .index("code", ["code"])
       .index("name", ["name"]),
 
+    // Daftar kategori produk (Dress, Khimar, …) — dikelola lewat
+    // Pengaturan → Katalog. Produk memakai nama (string `category`); daftar
+    // ini adalah "whitelist" agar form cukup pilih dropdown.
+    productCategories: defineTable({
+      name: v.string(),
+    }).index("by_name", ["name"]),
+
     // Batch barang masuk. FIFO: barang keluar selalu dari batch dengan
     // receivedAt paling lama (dan _creationTime paling kecil) yang masih
     // punya sisa stok.

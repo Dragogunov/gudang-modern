@@ -1,4 +1,5 @@
 import { api } from "@/convex/_generated/api";
+import { KategoriSelect } from "@/components/KategoriSelect";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -627,13 +628,11 @@ function AddProductDialog({
             </div>
           </div>
           <div className="grid gap-1.5">
-            <Label htmlFor="p-category">Kategori (mis. Dress / Khimar)</Label>
-            <Input
-              id="p-category"
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              placeholder="Dipakai untuk pengelompokan Stock List & laporan WA"
-            />
+            <Label htmlFor="p-category">Kategori (dipakai Stock List & laporan WA)</Label>
+            <KategoriSelect value={category} onChange={setCategory} />
+            <p className="text-[10px] text-muted-foreground">
+              Daftar kategori dikelola lewat Pengaturan → Katalog.
+            </p>
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div className="grid gap-1.5">

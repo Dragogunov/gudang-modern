@@ -2049,6 +2049,135 @@ export const upsertProduct = mutation({
   },
 });
 
+/* ------------------- Kategori Produk (dikelola Settings) ------------------- */
+
+/**
+ * Daftar kategori untuk dropdown form produk: gabungan daftar "whitelist"
+ * (tabel productCategories) + kategori yang sudah terpasang di produk aktif.
+ * Urut alfabetis; kepakai = jumlah produk aktif yang memakai kategori itu.
+ */
+export const listProductCategories = query({
+  args: {},
+  handler: async (ctx) => {
+    const [rows, products] = await Promise.all([
+      ctx.db.query("productCategories").collect(),
+      ctx.db.query("products").collect(),
+    ]);
+    // Label pertama yang dipakai produk untuk kategori tsb (huruf aslinya).
+    const label = new Map<string, string>();
+    const pakai = new Map<string, number>();
+    for (const p of products) {
+      if (p.archived || p.dead) continue;
+      const cat = (p.category ?? "").trim();
+      const k = cat.toLowerCase();
+      if (!k) continue;
+      if (!label.has(k)) label.set(k, cat);
+      pakai.set(k, (pakai.get(k) ?? 0) + 1);
+    }
+    // Entri tabel menang bila kasus hurufnya beda dengan di produk.
+    const byKey = new Map<
+      string,
+      { name: string; rowId?: Id<"productCategories">; kepakai: number }
+    >();
+    for (const t of rows) {
+      const k = t.name.trim().toLowerCase();
+      if (!k) continue;
+      byKey.set(k, { name: t.name, rowId: t._id, kepakai: pakai.get(k) ?? 0 });
+    }
+    for (const [k, n] of pakai) {
+      if (!byKey.has(k)) byKey.set(k, { name: label.get(k) ?? k, kepakai: n });
+    }
+    return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name));
+  },
+});
+
+/** Pastikan pemanggil atasan (pengelolaan kategori = tempat atasan). */
+async function requireSupervisor(ctx: MutationCtx): Promise<void> {
+  const userId = await requireActiveUser(ctx);
+  const user = await ctx.db.get(userId);
+  if (user?.warehouseRole !== "supervisor") {
+    throw new Error("Hanya atasan yang dapat mengelola kategori.");
+  }
+}
+
+/** Tambah kategori baru ke daftar dropdown. Atasan saja. */
+export const tambahProductCategory = mutation({
+  args: { name: v.string() },
+  handler: async (ctx, { name }) => {
+    await requireSupervisor(ctx);
+    const nama = name.trim();
+    if (!nama) throw new Error("Nama kategori wajib diisi.");
+    const ada = await ctx.db.query("productCategories").collect();
+    if (ada.some((t) => t.name.trim().toLowerCase() === nama.toLowerCase())) {
+      throw new Error(`Kategori "${nama}" sudah ada di daftar.`);
+    }
+    const id = await ctx.db.insert("productCategories", { name: nama });
+    return { id };
+  },
+});
+
+/**
+ * Ubah nama kategori: baris daftar diperbarui (dibuat bila kategori hanya
+ * bersumber dari produk) + semua produk yang memakai nama lama (huruf
+ * besar/kecil diabaikan) ikut diperbarui. Atasan saja.
+ */
+export const ubahProductCategory = mutation({
+  args: {
+    // Baris daftar (undefined bila kategori belum ada di daftar).
+    id: v.optional(v.id("productCategories")),
+    // Nama lama (wajib bila id tidak ada).
+    lama: v.optional(v.string()),
+    baru: v.string(),
+  },
+  handler: async (ctx, { id, lama: lamaArg, baru: baruArg }) => {
+    await requireSupervisor(ctx);
+    const baru = baruArg.trim();
+    if (!baru) throw new Error("Nama kategori baru wajib diisi.");
+    const row = id ? await ctx.db.get(id) : undefined;
+    const lama = (row?.name ?? lamaArg ?? "").trim();
+    if (!lama) throw new Error("Kategori lama tidak dikenali.");
+    if (lama.toLowerCase() === baru.toLowerCase()) return { id };
+
+    const semua = await ctx.db.query("productCategories").collect();
+    if (
+      semua.some(
+        (t) => t._id !== (id as any) && t.name.trim().toLowerCase() === baru.toLowerCase(),
+      )
+    ) {
+      throw new Error(`Kategori "${baru}" sudah ada di daftar.`);
+    }
+
+    let finalId = id;
+    if (row) {
+      await ctx.db.patch(id!, { name: baru });
+    } else {
+      finalId = await ctx.db.insert("productCategories", { name: baru });
+    }
+    // Cascade: semua produk yang memakai nama lama ikut berubah.
+    const produk = await ctx.db.query("products").collect();
+    for (const p of produk) {
+      if ((p.category ?? "").trim().toLowerCase() === lama.toLowerCase()) {
+        await ctx.db.patch(p._id, { category: baru });
+      }
+    }
+    return { id: finalId };
+  },
+});
+
+/**
+ * Hapus kategori dari daftar dropdown. Produk yang masih memakai nama ini
+ * TIDAK diubah (nilainya tetap tampil di Stock List laporan WA) — hanya
+ * opsi dropdown-nya yang hilang. Atasan saja.
+ */
+export const hapusProductCategory = mutation({
+  args: { id: v.id("productCategories") },
+  handler: async (ctx, { id }) => {
+    await requireSupervisor(ctx);
+    await ctx.db.delete(id);
+    return { ok: true as const };
+  },
+});
+
 /**
  * Tandai produk sebagai "mati" (tidak dilanjutkan). Stok & nilai persediaan
  * produk ini dikecualikan dari seluruh dashboard, KPI, dan pemindaian —

@@ -27,6 +27,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ImageUpload } from "@/components/ImageUpload";
+import { KategoriSelect } from "@/components/KategoriSelect";
 import { formatRupiah, friendlyErrorMessage } from "@/lib/warehouse";
 import { useAction, useMutation, useQuery } from "convex/react";
 import {
@@ -1318,6 +1319,8 @@ function CatalogManager() {
 
   return (
     <div className="flex flex-col gap-4">
+      <KategoriSection />
+
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -1500,6 +1503,202 @@ function CatalogManager() {
   );
 }
 
+/* --------------------- Kategori Produk (Settings) --------------------- */
+
+/**
+ * Kelola daftar kategori produk: tambah, ubah nama (produk yang memakainya
+ * ikut diperbarui), dan hapus dari daftar dropdown.
+ */
+function KategoriSection() {
+  const kategori = useQuery(api.warehouse.listProductCategories, {});
+  const tambah = useMutation(api.warehouse.tambahProductCategory);
+  const ubah = useMutation(api.warehouse.ubahProductCategory);
+  const hapus = useMutation(api.warehouse.hapusProductCategory);
+
+  const [baru, setBaru] = useState("");
+  const [menyimpan, setMenyimpan] = useState(false);
+  const [editKey, setEditKey] = useState<string | null>(null); // rowId ?? name
+  const [editNilai, setEditNilai] = useState("");
+
+  async function simpanBaru() {
+    if (!baru.trim()) return;
+    setMenyimpan(true);
+    try {
+      await tambah({ name: baru });
+      toast.success(`Kategori "${baru.trim()}" ditambahkan.`);
+      setBaru("");
+    } catch (err) {
+      toast.error(friendlyErrorMessage(err, "Gagal menambah kategori."));
+    } finally {
+      setMenyimpan(false);
+    }
+  }
+
+  async function simpanEdit(k: string) {
+    const c = (kategori ?? []).find((x) => (x.rowId ?? x.name) === k);
+    if (!c || !editNilai.trim()) return;
+    setMenyimpan(true);
+    try {
+      await ubah({
+        id: (c as any).rowId as any,
+        lama: c.rowId ? undefined : c.name,
+        baru: editNilai,
+      });
+      toast.success("Nama kategori diperbarui (produk ikut disesuaikan).");
+      setEditKey(null);
+    } catch (err) {
+      toast.error(friendlyErrorMessage(err, "Gagal memperbarui kategori."));
+    } finally {
+      setMenyimpan(false);
+    }
+  }
+
+  async function hapusItem(c: { rowId?: Id<"productCategories">; name: string }) {
+    if (!c.rowId) return;
+    if (
+      !confirm(
+        `Hapus kategori "${c.name}" dari daftar? Produk yang memakainya tidak diubah — hanya hilang dari pilihan dropdown.`,
+      )
+    )
+      return;
+    try {
+      await hapus({ id: c.rowId });
+      toast.success(`Kategori "${c.name}" dihapus dari daftar.`);
+    } catch (err) {
+      toast.error(friendlyErrorMessage(err, "Gagal menghapus kategori."));
+    }
+  }
+
+  return (
+    <Card className="rounded-2xl border-border/70 card-soft">
+      <CardContent className="p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="flex items-center gap-1.5 text-sm font-semibold">
+              <Boxes className="size-4 text-primary" />
+              Kategori Produk
+            </p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Daftar yang muncul di dropdown kategori (form produk, Stock List
+              & laporan WhatsApp). Ubah nama = produk yang memakainya ikut
+              berubah.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Input
+              value={baru}
+              onChange={(e) => setBaru(e.target.value)}
+              placeholder="Kategori baru, mis. Dress"
+              className="h-9 w-52"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void simpanBaru();
+                }
+              }}
+            />
+            <Button
+              size="sm"
+              onClick={() => void simpanBaru()}
+              disabled={menyimpan || !baru.trim()}
+              className="gap-1.5"
+            >
+              {menyimpan ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
+              Tambah
+            </Button>
+          </div>
+        </div>
+
+        <div className="mt-3 divide-y divide-border/60">
+          {kategori === undefined ? (
+            <Skeleton className="h-16 rounded-xl" />
+          ) : kategori.length === 0 ? (
+            <p className="py-3 text-xs text-muted-foreground">
+              Belum ada kategori. Tambahkan di atas — mis. "Dress" atau
+              "Khimar" — lalu pilih lewat dropdown di form produk.
+            </p>
+          ) : (
+            kategori.map((c) => {
+              const key = (c as any).rowId ?? c.name;
+              const sedangEdit = editKey === key;
+              return (
+                <div key={key} className="flex items-center gap-2 py-2">
+                  {sedangEdit ? (
+                    <>
+                      <Input
+                        value={editNilai}
+                        onChange={(e) => setEditNilai(e.target.value)}
+                        className="h-8 w-56"
+                        autoFocus
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") void simpanEdit(key);
+                          if (e.key === "Escape") setEditKey(null);
+                        }}
+                      />
+                      <Button
+                        size="sm"
+                        onClick={() => void simpanEdit(key)}
+                        disabled={menyimpan || !editNilai.trim()}
+                      >
+                        Simpan
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setEditKey(null)}
+                      >
+                        Batal
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">
+                        {c.name}
+                      </span>
+                      <span className="text-[11px] text-muted-foreground">
+                        dipakai {c.kepakai} produk
+                      </span>
+                      <span className="ml-auto flex items-center gap-0.5">
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          aria-label="Ubah nama kategori"
+                          className="text-muted-foreground"
+                          onClick={() => {
+                            setEditKey(key);
+                            setEditNilai(c.name);
+                          }}
+                        >
+                          <Pencil className="size-3.5" />
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          aria-label="Hapus kategori"
+                          className="text-muted-foreground"
+                          title={
+                            c.rowId
+                              ? "Hapus dari daftar dropdown"
+                              : "Kategori ini warna produk — ubah nama lewat produk, atau tambahkan lalu hapus"
+                          }
+                          disabled={!(c as any).rowId}
+                          onClick={() => void hapusItem(c)}
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
+                      </span>
+                    </>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 /* --------------------- Product create dialog --------------------- */
 
 function ProductFormDialog({
@@ -1594,13 +1793,11 @@ function ProductFormDialog({
             </div>
           </div>
           <div className="grid gap-1.5">
-            <Label htmlFor="a-category">Kategori (mis. Dress / Khimar)</Label>
-            <Input
-              id="a-category"
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              placeholder="Dipakai untuk pengelompokan Stock List & laporan WA"
-            />
+            <Label htmlFor="a-category">Kategori (dipakai Stock List & laporan WA)</Label>
+            <KategoriSelect value={category} onChange={setCategory} />
+            <p className="text-[10px] text-muted-foreground">
+              Daftar kategori dikelola lewat Pengaturan → Katalog.
+            </p>
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div className="grid gap-1.5">

@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ImageUpload } from "@/components/ImageUpload";
+import { KategoriSelect } from "@/components/KategoriSelect";
 import {
   BatchLabelSheet,
   type BatchLabelData,
@@ -605,13 +606,11 @@ function ProductEditDialog({
             </div>
           </div>
           <div className="grid gap-1.5">
-            <Label htmlFor="e-category">Kategori (mis. Dress / Khimar)</Label>
-            <Input
-              id="e-category"
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              placeholder="Dipakai untuk pengelompokan Stock List & laporan WA"
-            />
+            <Label htmlFor="e-category">Kategori (dipakai Stock List & laporan WA)</Label>
+            <KategoriSelect value={category} onChange={setCategory} />
+            <p className="text-[10px] text-muted-foreground">
+              Daftar kategori dikelola lewat Pengaturan → Katalog.
+            </p>
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div className="grid gap-1.5">

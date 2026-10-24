@@ -4,7 +4,8 @@
  *
  * Aturan:
  * - Baris boleh linked ke rnd_proyek atau berdiri sendiri (PO umum).
- * - Ukuran fleksibel per baris (S/M/L/XL/Khiban/Free, …).
+ * - Ukuran fleksibel per baris (S/M/L/XL/Khiban/Free, …); warna per baris
+ *   juga boleh lebih dari satu (dipisah koma, disimpan bergabung ", ").
  * - Tahap jumlah: qtyPO (dipesan) → cutting → finishing → jadi;
  *   terkirim ditandai tanggalKirim di baris.
  * - Edit langsung (koreksi tinggal ganti angka); penyimpanan dicatat di
@@ -63,6 +64,26 @@ export const listPo = query({
 
 const nonNeg = (n: number) => Number.isFinite(n) && n >= 0;
 
+/**
+ * Warna mendukung lebih dari satu: dipisah koma / titik koma / baris baru.
+ * Hasilnya tetap SATU string bergabung ", " supaya format tampilan baris,
+ * rekap, dan catatan log tidak berubah — hanya isinya yang bisa multi-warna.
+ * Warna sama (huruf kecil vs besar) tidak digandakan.
+ */
+function normalisasiWarna(raw: string): string {
+  const unik = new Set<string>();
+  const daftar: string[] = [];
+  for (const potongan of raw.split(/[;,/\n]+/)) {
+    const warna = potongan.trim();
+    if (!warna) continue;
+    const kunci = warna.toLowerCase();
+    if (unik.has(kunci)) continue;
+    unik.add(kunci);
+    daftar.push(warna);
+  }
+  return daftar.join(", ");
+}
+
 /** Simpan baris PO — buat baru atau perbarui (edit langsung id sama). */
 export const simpanPo = mutation({
   args: {
@@ -70,6 +91,8 @@ export const simpanPo = mutation({
     proyekId: v.optional(v.id("rnd_proyek")),
     tanggalPO: v.number(),
     series: v.string(),
+    // Bisa berisi beberapa warna dipisah koma/titik koma/baris baru;
+    // disimpan sebagai satu string bergabung ", ".
     warna: v.string(),
     konveksi: v.optional(v.string()),
     jenis: v.optional(v.union(v.literal("abaya"), v.literal("khimar"), v.literal("lainnya"))),
@@ -90,7 +113,7 @@ export const simpanPo = mutation({
   handler: async (ctx: Ctx, a) => {
     const user = await requireRndEdit(ctx);
     const series = a.series.trim();
-    const warna = a.warna.trim();
+    const warna = normalisasiWarna(a.warna);
     if (!series) throw new Error("Series wajib diisi.");
     if (!warna) throw new Error("Warna wajib diisi.");
     if (a.ukuran.length === 0) throw new Error("Isi minimal satu ukuran.");

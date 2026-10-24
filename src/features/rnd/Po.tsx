@@ -106,6 +106,25 @@ const OPSI_BULAN = [
 
 const UKURAN_DEFAULT = ["S", "M", "L", "XL", "Khiban"];
 
+/**
+ * Warna multi: input boleh berisi beberapa warna dipisah koma / titik koma /
+ * garis miring / baris baru. Hasilnya daftar bersih tanpa duplikat (huruf
+ * besar/kecil dianggap sama), tampil bergabung ", " di baris PO.
+ */
+function daftarWarna(raw: string): string[] {
+  const unik = new Set<string>();
+  const daftar: string[] = [];
+  for (const potongan of raw.split(/[;,/\n]+/)) {
+    const warna = potongan.trim();
+    if (!warna) continue;
+    const kunci = warna.toLowerCase();
+    if (unik.has(kunci)) continue;
+    unik.add(kunci);
+    daftar.push(warna);
+  }
+  return daftar;
+}
+
 function barisKosong(): BarisUkuran {
   return { ukuran: "", qtyPO: 0, cutting: 0, finishing: 0, jadi: 0 };
 }
@@ -779,7 +798,9 @@ function FormPo({
   }
 
   const totalDipesan = ukuran.reduce((s, u) => s + (Number(u.qtyPO) || 0), 0);
-  const sah = series.trim() !== "" && warna.trim() !== "" && totalDipesan > 0;
+  // Warna boleh lebih dari satu — dipisah koma / titik koma / baris baru.
+  const warnaDaftar = daftarWarna(warna);
+  const sah = series.trim() !== "" && warnaDaftar.length > 0 && totalDipesan > 0;
 
   return (
     <Dialog open onOpenChange={(o) => !o && tutup()}>
@@ -802,8 +823,17 @@ function FormPo({
             <Input className="mt-1 h-9" placeholder="mis. Zayna" value={series} onChange={(e) => setSeries(e.target.value)} />
           </label>
           <label className="text-xs">
-            <span className="text-muted-foreground">Warna *</span>
-            <Input className="mt-1 h-9" placeholder="mis. Black" value={warna} onChange={(e) => setWarna(e.target.value)} />
+            <span className="text-muted-foreground">Warna * (boleh lebih dari satu, pisah koma)</span>
+            <Input className="mt-1 h-9" placeholder="mis. Black, Navy, Mocca" value={warna} onChange={(e) => setWarna(e.target.value)} />
+            {warnaDaftar.length > 1 && (
+              <span className="mt-1.5 flex flex-wrap gap-1">
+                {warnaDaftar.map((w) => (
+                  <span key={w} className="rounded-md border border-border/60 bg-muted px-1.5 py-0.5 font-medium text-foreground">
+                    {w}
+                  </span>
+                ))}
+              </span>
+            )}
           </label>
           <label className="text-xs">
             <span className="text-muted-foreground">Jenis (rekap)</span>

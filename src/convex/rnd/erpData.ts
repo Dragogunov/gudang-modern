@@ -96,48 +96,53 @@ export const upsertBaris = internalMutation({
 });
 
 /**
- * Membangun ulang rekap harian untuk satu tanggal (yyyy-MM-dd).
+ * Membangun ulang rekap harian untuk SEBUAH DAFTAR tanggal (yyyy-MM-dd).
  * Agregat dihitung HANYA dari baris dihitung=true, per
  * (tanggal, platform, series, kodeProduk) agar filter dashboard fleksibel.
+ * Return: jumlah grup agregat yang ditulis untuk semua tanggal.
  */
 export const bangunAgregat = internalMutation({
-  args: { tanggal: v.string() },
-  handler: async (ctx, a: { tanggal: string }) => {
-    const lama = (await ctx.db
-      .query("rnd_erpAgregatHarian")
-      .withIndex("by_tanggal", (q: any) => q.eq("tanggal", a.tanggal))
-      .collect()) as Doc<"rnd_erpAgregatHarian">[];
-    for (const row of lama) await ctx.db.delete(row._id);
-    const baris = (await ctx.db
-      .query("rnd_erpPenjualan")
-      .withIndex("by_tanggal", (q: any) => q.eq("tanggal", a.tanggal))
-      .collect()) as Doc<"rnd_erpPenjualan">[];
-    const grup = new Map<
-      string,
-      { platform: string; series: string; kodeProduk: string; qty: number; total: number }
-    >();
-    for (const b of baris) {
-      if (!b.dihitung) continue;
-      const platform = b.platform ?? "";
-      const series = b.series ?? "";
-      const kodeProduk = b.kodeProduk ?? "";
-      const key = `${platform}|${series}|${kodeProduk}`;
-      const g = grup.get(key) ?? { platform, series, kodeProduk, qty: 0, total: 0 };
-      g.qty += b.qty ?? 0;
-      g.total += b.totalPenjualan ?? 0;
-      grup.set(key, g);
+  args: { tanggal: v.array(v.string()) },
+  handler: async (ctx, a: { tanggal: string[] }) => {
+    let ditulis = 0;
+    for (const tanggal of a.tanggal) {
+      const lama = (await ctx.db
+        .query("rnd_erpAgregatHarian")
+        .withIndex("by_tanggal", (q: any) => q.eq("tanggal", tanggal))
+        .collect()) as Doc<"rnd_erpAgregatHarian">[];
+      for (const row of lama) await ctx.db.delete(row._id);
+      const baris = (await ctx.db
+        .query("rnd_erpPenjualan")
+        .withIndex("by_tanggal", (q: any) => q.eq("tanggal", tanggal))
+        .collect()) as Doc<"rnd_erpPenjualan">[];
+      const grup = new Map<
+        string,
+        { platform: string; series: string; kodeProduk: string; qty: number; total: number }
+      >();
+      for (const b of baris) {
+        if (!b.dihitung) continue;
+        const platform = b.platform ?? "";
+        const series = b.series ?? "";
+        const kodeProduk = b.kodeProduk ?? "";
+        const key = `${platform}|${series}|${kodeProduk}`;
+        const g = grup.get(key) ?? { platform, series, kodeProduk, qty: 0, total: 0 };
+        g.qty += b.qty ?? 0;
+        g.total += b.totalPenjualan ?? 0;
+        grup.set(key, g);
+      }
+      for (const g of grup.values()) {
+        await ctx.db.insert("rnd_erpAgregatHarian", {
+          tanggal,
+          platform: g.platform || undefined,
+          series: g.series || undefined,
+          kodeProduk: g.kodeProduk || undefined,
+          qty: g.qty,
+          totalPenjualan: Math.round(g.total),
+        });
+      }
+      ditulis += grup.size;
     }
-    for (const g of grup.values()) {
-      await ctx.db.insert("rnd_erpAgregatHarian", {
-        tanggal: a.tanggal,
-        platform: g.platform || undefined,
-        series: g.series || undefined,
-        kodeProduk: g.kodeProduk || undefined,
-        qty: g.qty,
-        totalPenjualan: Math.round(g.total),
-      });
-    }
-    return grup.size;
+    return ditulis;
   },
 });
 

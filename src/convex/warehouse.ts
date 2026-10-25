@@ -182,6 +182,18 @@ export const listMovements = query({
         } else if (m.type === "in" && m.unitCost !== undefined) {
           totalHpp = m.quantity * m.unitCost;
         }
+        // Supplier barang masuk: diambil lewat batch terkait (link FIFO),
+        // dipakai untuk pengelompokan riwayat "Masuk" per supplier.
+        let supplierId: string | undefined = undefined;
+        let supplierName: string | undefined = undefined;
+        if (m.type === "in" && m.batchId) {
+          const batch = await ctx.db.get(m.batchId);
+          if (batch?.supplierId) {
+            supplierId = batch.supplierId;
+            const sup = await ctx.db.get(batch.supplierId);
+            supplierName = sup?.name;
+          }
+        }
         return {
           ...m,
           productName: product?.name ?? "(produk dihapus)",
@@ -190,6 +202,8 @@ export const listMovements = query({
           productSize: product?.size ?? "",
           unit: product?.unit ?? "pcs",
           totalHpp,
+          supplierId: supplierId as string | undefined,
+          supplierName,
         };
       }),
     );
